@@ -1,3 +1,14 @@
 openai>=1.50.0
 websockets>=12.0
 pyyaml>=6.0
+numpy>=1.26.0
+scipy>=1.11.0
+pandas>=2.1.0
+sympy>=1.12
+openpyxl>=3.1.2
+pypdf>=4.0.0
+pdfplumber>=0.10.3
+pypdfium2>=4.26.0
+pillow>=10.2.0
+matplotlib>=3.8.0
+networkx>=3.2
