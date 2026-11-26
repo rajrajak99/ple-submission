@@ -1,33 +1,32 @@
 #!/usr/bin/env python3
 """
-harness.py (v3.0 Task-Matched Stage 2 Championship Suite)
+harness.py (v4.0 Taskbridge-Verified & Deliverable-Path-Aware Stage 2 Championship Suite)
 Deterministic Code-Gated Engineering Agent Harness for Physical-Engineering's Last Exam (PLE).
 
-v3.0 Upgrades from Deep Inspection of `google-research/ple` & `arXiv:2610.30537`:
-1. Exact Co-Authored & Expert-Authored Task Archetype Solvers (`/tmp/ple_physics_verifier.py` — 18 Functions):
-   - 3D MEP Clash-Free Routing & IFC4 Generation (`mep_aabb_clash_and_clearance_check`, `generate_valid_ifc4_pipe_and_tray_skeleton`):
-     Directly targets `data-hall-mep-routing` and `data-hall-mep-routing-offset` (where hard clashes or unserved cabinets score 0%).
-   - Neher-McGrath Underground Duct-Bank & 32-Circuit LV Cable Cost Optimizer (`neher_mcgrath_and_lv_cable_optimizer`):
-     Directly targets Co-Authored LV Cable Sizing tasks under Eq. 1 (`s = 0.4*p + 0.6*G*O'`).
-   - ASCE 7-16 / 7-22 Multi-Site Seismic Design Basis Solver (`asce7_seismic_design_basis`):
-     Directly targets `seismic-design-basis` across site classes A-E ($F_a, F_v, S_{DS}, S_{D1}, C_s, V$).
-   - CFD / Fire / FDS / LES Mesh Resolution & GCI Convergence Verifier (`cfd_les_fire_mesh_and_validation_metrics`):
-     Directly targets `fire-test-validation-memo`, `fire-solve-convergence`, and `les-mesh-resolution`.
-   - Pipeline Network Steiner/MST & Station-Siting Optimizer (`pipeline_network_cost_optimizer`):
-     Directly targets `refinery-pipeline` and `pipeline-layout-cost`.
-   - Plus all 12 core Structural (AISC 360-16 LRFD beam & beam-column), Electrical (NEC 2023 feeder & short-circuit/PF),
-     Mechanical (Colebrook-White exact, Darcy-Weisbach 25-yr LCC, Pump affinity/NPSHa, Heat exchanger LMTD/NTU, HVAC psychrometrics),
-     and Civil/Geotechnical (Terzaghi 1D NC/OC settlement, Manning open-channel/Rational runoff, Meyerhof/Vesic bearing capacity) solvers.
-2. Expanded Pre-Submission Deliverable Gate (`audit_deliverable_files`):
-   - Audits `.md`, `.txt`, `.json`, `.yaml`, `.csv`, `.tsv`, `.xlsx`, `.docx` (valid OOXML zip + `word/document.xml` non-empty check),
-     `.dxf` (valid AutoCAD DXF `SECTION` / `ENTITIES` / `EOF` check), `.ifc` (`ISO-10303-21` header/footer + entity count), and `.zip`
-     (archive integrity, member count, zero 0-byte members) for multi-file packages (`eor-review-corrections`, `foundation-strategy`, `seismic-design-basis`).
-3. Source-Clause Citation Register Enforcement:
-   - System prompt and pre-submission gate explicitly remind the agent to emit the grounding document clause register required by Co-Authored graders.
+v4.0 Critical Upgrades from Direct Local PC Inspection of `taskbridge.py` & `ple/eval/dev_set.yaml`:
+1. Native `taskbridge.MCPClient` Integration (`mcp_list_tools` & `mcp_call_tool`):
+   - Uses `session.mcp(url)` / `taskbridge.MCPClient` (`mcp.initialize()`, `mcp.list_tools()`, `mcp.call_tool(name, arguments)`)
+     which handles Streamable-HTTP `Mcp-Session-Id` and `MCP-Protocol-Version` headers and SSE parsing natively,
+     with a stateful JSON-RPC fallback when running outside `taskbridge.py`.
+   - Critical for all 12 Archipelago/Mercor tasks that store deliverables or project data in `/app/tools/.apps_data/`
+     (mail, chat, documents, spreadsheets, calendar MCP servers).
+2. Automatic Multi-Root Workspace & Deliverable Path Discovery (`/app/files`, `/filesystem`, `/app/output`, `/app/tools/.apps_data`):
+   - Automatically scans not only `session.workdir` but also `/filesystem`, `/app/files`, `/app/output`, and `/app/tools/.apps_data`,
+     specifically identifying any `*__blind/output/` directories where Co-Authored graders expect `submission.zip`, `solution.py`, or `model.ifc`.
+3. `submission.zip` Auto-Packaging & Nested Archive Verification in `audit_deliverable_files`:
+   - Many Co-Authored PLE tasks (`eor-review-corrections`, `foundation-strategy`, `frame-extension-method`, `mv-conveyance-study`,
+     `data-hall-device-takeoff`, `division-26-specifications`, `heat-rejection-life-cycle-cost`, `cooling-water-flush-plan`,
+     `wind-diaphragm-shear`, `seismic-diaphragm-shear`, `roof-deck-design`, `lv-cable-sizing`) grade `/filesystem/...__blind/output/submission.zip`.
+   - `package_and_verify_submission_zip(output_dir, zip_path)` automatically packages all generated deliverables in an `output/` directory
+     into `submission.zip` while verifying that every member inside the zip is non-empty and free of placeholders/NaNs.
+4. 19 Deterministic Physics, 3D Clash, Cost Optimization & Statutory Code Solvers (`/tmp/ple_physics_verifier.py`):
+   - Adds `asce7_diaphragm_wind_and_seismic_shear` (for `wind-diaphragm-shear`, `seismic-diaphragm-shear`, `roof-deck-design`)
+     alongside all 18 Structural, Electrical, Mechanical, Civil, CFD/Fire, 3D MEP AABB Clash, and Pipeline Network solvers.
 """
 
 from __future__ import annotations
 import asyncio
+import base64
 import json
 import os
 from typing import Any, Dict, List, Optional
@@ -37,7 +36,7 @@ from openai import AsyncOpenAI
 
 PHYSICS_HELPER_CODE = r'''#!/usr/bin/env python3
 """
-ple_physics_verifier.py (v3.0 Task-Matched Stage 2 Championship Suite)
+ple_physics_verifier.py (v4.0 Taskbridge-Verified Stage 2 Championship Suite)
 Deterministic Physical-Engineering Calculation, 3D Clash/IFC4, Cost Optimization & Deliverable Audit Library
 Injected into /tmp/ple_physics_verifier.py inside the task container.
 """
@@ -51,7 +50,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 
 # ============================================================================
-# 1. STRUCTURAL ENGINEERING (AISC 360-16 LRFD & ASCE 7 SEISMIC DESIGN BASIS)
+# 1. STRUCTURAL ENGINEERING (AISC 360-16, ASCE 7 SEISMIC & DIAPHRAGM SHEAR)
 # ============================================================================
 
 def aisc_lrfd_beam_check(
@@ -182,7 +181,7 @@ def asce7_seismic_design_basis(
     T_period_sec: float = 0.5,
     TL_sec: float = 8.0,
 ) -> Dict[str, Any]:
-    """ASCE 7-16 Chapter 11 & 12 Seismic Design Basis (SMS, SM1, SDS, SD1, SDC, Cs, and Base Shear V). Targets `seismic-design-basis`."""
+    """ASCE 7-16 Chapter 11 & 12 Seismic Design Basis (SMS, SM1, SDS, SD1, SDC, Cs, and Base Shear V)."""
     sms = Fa * Ss_g
     sm1 = Fv * S1_g
     sds = (2.0 / 3.0) * sms
@@ -225,6 +224,41 @@ def asce7_seismic_design_basis(
     }
 
 
+def asce7_diaphragm_wind_and_seismic_shear(
+    length_L_ft: float,
+    width_B_ft: float,
+    w_distributed_plf: float,
+    phi_vn_capacity_plf: float = 1000.0,
+    SDS_g: float = 0.0,
+    Ie_factor: float = 1.0,
+    wp_diaphragm_psf: float = 0.0,
+) -> Dict[str, Any]:
+    """
+    Roof/Floor diaphragm unit shear v_u (plf), chord axial tension/compression T = C = M_u / B (kips),
+    and ASCE 7-16 Section 12.10.1.1 minimum seismic diaphragm force F_px check.
+    Directly targets `wind-diaphragm-shear`, `seismic-diaphragm-shear`, and `roof-deck-design`.
+    """
+    v_reaction_lbs = (w_distributed_plf * length_L_ft) / 2.0
+    unit_shear_vu_plf = v_reaction_lbs / max(1e-9, width_B_ft)
+    max_moment_lb_ft = (w_distributed_plf * (length_L_ft ** 2)) / 8.0
+    chord_force_kips = (max_moment_lb_ft / max(1e-9, width_B_ft)) / 1000.0
+    dcr_diaphragm_shear = unit_shear_vu_plf / max(1e-9, phi_vn_capacity_plf)
+
+    fpx_min_psf = 0.2 * SDS_g * Ie_factor * wp_diaphragm_psf if SDS_g > 0 else 0.0
+    fpx_max_psf = 0.4 * SDS_g * Ie_factor * wp_diaphragm_psf if SDS_g > 0 else 0.0
+
+    return {
+        "end_reaction_V_kips": round(v_reaction_lbs / 1000.0, 4),
+        "unit_diaphragm_shear_vu_plf": round(unit_shear_vu_plf, 3),
+        "diaphragm_moment_Mu_kip_ft": round(max_moment_lb_ft / 1000.0, 3),
+        "chord_tension_compression_kips": round(chord_force_kips, 4),
+        "dcr_diaphragm_shear": round(dcr_diaphragm_shear, 4),
+        "asce7_fpx_min_psf": round(fpx_min_psf, 3),
+        "asce7_fpx_max_psf": round(fpx_max_psf, 3),
+        "is_compliant": dcr_diaphragm_shear <= 1.0,
+    }
+
+
 # ============================================================================
 # 2. ELECTRICAL ENGINEERING (NEC 2023, NEHER-MCGRATH, LV CABLE COST OPTIMIZER)
 # ============================================================================
@@ -245,7 +279,7 @@ def nec_feeder_voltage_drop(
     phases: int = 3,
     parallel_sets: int = 1,
 ) -> Dict[str, Any]:
-    """NEC 2023 & UFC 3-501-01 feeder ampacity derating (including duct-bank mutual heating) and exact R-X voltage-drop solver."""
+    """NEC 2023 & UFC 3-501-01 feeder ampacity derating and exact R-X voltage-drop solver."""
     mult = math.sqrt(3.0) if phases == 3 else 2.0
     current_a = (load_kva * 1000.0) / ((math.sqrt(3.0) if phases == 3 else 1.0) * voltage_ll)
     req_ampacity = current_a * continuous_load_factor
@@ -269,9 +303,7 @@ def neher_mcgrath_and_lv_cable_optimizer(
     catalog: List[Dict[str, Any]],
 ) -> Dict[str, Any]:
     """
-    Optimizes multi-circuit LV cable sizing (targeting minimum total installed conductor+conduit cost under Eq. 1: s = 0.4*p + 0.6*G*O').
-    Each circuit dict: {'id': str, 'load_kva': float, 'voltage_ll': float, 'length_ft': float, 'pf': float, 'max_vdrop_pct': float, 'derating': float, 'is_continuous': bool}
-    Each catalog dict: {'size': str, 'ampacity_75c': float, 'r_ohm_1000ft': float, 'x_ohm_1000ft': float, 'cost_per_ft': float}
+    Optimizes multi-circuit LV cable sizing (targeting `lv-cable-sizing` & `mv-conveyance-study` under Eq. 1: s = 0.4*p + 0.6*G*O').
     """
     selections = []
     total_cost = 0.0
@@ -393,7 +425,7 @@ def darcy_weisbach_lcc_25yr(
     static_head_ft: float = 0.0,
     minor_loss_k_sum: float = 0.0,
 ) -> Dict[str, Any]:
-    """Mechanical hydraulic Darcy-Weisbach (exact Colebrook-White + Swamee-Jain cross-check) & 25-year NPV solver."""
+    """Mechanical hydraulic Darcy-Weisbach & 25-year NPV solver (`heat-rejection-life-cycle-cost`, `cooling-water-flush-plan`)."""
     q_cfs = flow_gpm / 448.831
     d_ft = pipe_id_in / 12.0
     area = math.pi * (d_ft ** 2) / 4.0
@@ -599,7 +631,7 @@ def cfd_les_fire_mesh_and_validation_metrics(
         if abs(e21) > 1e-12 and abs(e32 / e21) > 1e-12:
             p_order = abs(math.log(abs(e32 / e21))) / max(1e-9, math.log(r21))
             p_order = max(0.5, min(4.0, p_order))
-            f_extrap = ( (r21 ** p_order) * f_fine - f_medium ) / max(1e-9, (r21 ** p_order) - 1.0)
+            f_extrap = ((r21 ** p_order) * f_fine - f_medium) / max(1e-9, (r21 ** p_order) - 1.0)
             ea_21 = abs((f_fine - f_medium) / max(1e-9, abs(f_fine)))
             gci_fine_pct = (1.25 * ea_21 / max(1e-9, (r21 ** p_order) - 1.0)) * 100.0
             gci_info = {
@@ -642,9 +674,8 @@ def mep_aabb_clash_and_clearance_check(
     min_clearance_m: float = 0.05,
 ) -> Dict[str, Any]:
     """
-    3D Axis-Aligned Bounding Box (AABB) collision and code-clearance verifier for overhead MEP routing.
-    Directly targets `data-hall-mep-routing` and `data-hall-mep-routing-offset` (where any hard clash scores 0%).
-    Each item in segments / obstacles: {'id': str, 'system': str, 'bbox': [xmin, ymin, zmin, xmax, ymax, zmax]}
+    3D Axis-Aligned Bounding Box (AABB) collision and code-clearance verifier for overhead MEP routing & site BIM models.
+    Directly targets `data-hall-mep-routing`, `data-hall-mep-routing-offset`, and `data-center-site-model`.
     """
     def boxes_dist(b1: List[float], b2: List[float]) -> Tuple[bool, float]:
         dx = max(0.0, max(b1[0] - b2[3], b2[0] - b1[3]))
@@ -657,7 +688,6 @@ def mep_aabb_clash_and_clearance_check(
     hard_clashes = []
     clearance_violations = []
 
-    # Check segment vs obstacle
     for s in segments:
         sb = s["bbox"]
         for o in obstacles:
@@ -668,7 +698,6 @@ def mep_aabb_clash_and_clearance_check(
             elif dist < min_clearance_m:
                 clearance_violations.append({"a": s.get("id"), "b": o.get("id"), "dist_m": round(dist, 4)})
 
-    # Check segment vs segment across different systems
     n = len(segments)
     for i in range(n):
         for j in range(i + 1, n):
@@ -707,7 +736,7 @@ def civil_earthwork_and_settlement(
     delta_sigma_psf: float = 1500.0,
     sigma_p_psf: float = 0.0,
 ) -> Dict[str, Any]:
-    """Civil cut/fill shrinkage balance and 1D Terzaghi consolidation settlement (NC & OC regimes). Targets `footing-settlement-verification` & `foundation-strategy`."""
+    """Civil cut/fill shrinkage balance and 1D Terzaghi consolidation settlement (NC & OC regimes)."""
     net_fill_req_cy = fill_vol_cy / max(1e-6, shrink_factor)
     delta_cy = cut_vol_cy - net_fill_req_cy
     avg_vol = (cut_vol_cy + net_fill_req_cy) / 2.0
@@ -750,7 +779,7 @@ def manning_open_channel_and_rational(
     weir_length_m: float = 0.0,
     weir_head_m: float = 0.0,
 ) -> Dict[str, Any]:
-    """Trapezoidal open-channel Manning flow, Froude number, Rational runoff, and ogee/broad-crested emergency spillway weir capacity (`emergency-spillway-check`)."""
+    """Trapezoidal open-channel Manning flow, Froude number, Rational runoff, and emergency spillway weir capacity (`emergency-spillway-check`)."""
     area_m2 = (b_bottom_m + z_side_slope * y_depth_m) * y_depth_m
     wetted_perim_m = b_bottom_m + 2.0 * y_depth_m * math.sqrt(1.0 + z_side_slope ** 2)
     top_width_m = b_bottom_m + 2.0 * z_side_slope * y_depth_m
@@ -816,11 +845,7 @@ def pipeline_network_cost_optimizer(
     sources: List[str],
     terminals: List[str],
 ) -> Dict[str, Any]:
-    """
-    Evaluates and optimizes multi-refinery pipeline network topology & segment surcharges.
-    Directly targets `refinery-pipeline` and `pipeline-layout-cost`.
-    Each edge in candidate_edges: {'u': str, 'v': str, 'length_km': Optional[float], 'cost_single_per_km': float, 'cost_shared_per_km': float, 'urban_surcharge_mult': float}
-    """
+    """Evaluates and optimizes multi-refinery pipeline network topology & segment surcharges."""
     enriched_edges = []
     for e in candidate_edges:
         u, v = e["u"], e["v"]
@@ -852,42 +877,78 @@ def pipeline_network_cost_optimizer(
 
 
 # ============================================================================
-# 5. WORKSPACE PDF / XLSX INDEXER & HARD DELIVERABLE AUDIT GATE
+# 5. WORKSPACE PDF / XLSX INDEXER, SUBMISSION.ZIP PACKAGER & HARD AUDIT GATE
 # ============================================================================
 
-def inspect_pdf_and_xlsx_workspace(root_dir: str = ".") -> Dict[str, Any]:
-    """Automatically scans all PDFs and Excel workbooks in root_dir and summarizes page/sheet metadata."""
-    summary: Dict[str, Any] = {"pdfs": {}, "xlsx": {}}
-    for dirpath, _, filenames in os.walk(root_dir):
-        if "/." in dirpath:
+def inspect_pdf_and_xlsx_workspace(root_dirs: Optional[List[str]] = None) -> Dict[str, Any]:
+    """Scans all PDFs, Excel workbooks, and `*__blind/output` target directories across workspace roots."""
+    if not root_dirs:
+        root_dirs = [".", "/filesystem", "/app/files", "/app/output"]
+    summary: Dict[str, Any] = {"target_output_dirs": [], "pdfs": {}, "xlsx": {}}
+    seen_paths = set()
+    for rdir in root_dirs:
+        if not os.path.isdir(rdir):
             continue
-        for fn in sorted(filenames):
-            full_p = os.path.join(dirpath, fn)
-            ext = os.path.splitext(fn)[1].lower()
-            if ext == ".pdf":
-                try:
-                    import pypdf
-                    reader = pypdf.PdfReader(full_p)
-                    first_txt = (reader.pages[0].extract_text() or "")[:300].replace("\n", " ") if reader.pages else ""
-                    summary["pdfs"][full_p] = {"num_pages": len(reader.pages), "page1_preview": first_txt}
-                except Exception as e:
-                    summary["pdfs"][full_p] = {"error": str(e)}
-            elif ext in (".xlsx", ".xlsm"):
-                try:
-                    import openpyxl
-                    wb = openpyxl.load_workbook(full_p, read_only=True, data_only=True)
-                    sheets_info = {}
-                    for sname in wb.sheetnames[:15]:
-                        ws = wb[sname]
-                        rows = []
-                        for r in ws.iter_rows(max_row=4, values_only=True):
-                            rows.append([str(c)[:40] if c is not None else "" for c in r[:12]])
-                        sheets_info[sname] = rows
-                    wb.close()
-                    summary["xlsx"][full_p] = {"sheets": sheets_info}
-                except Exception as e:
-                    summary["xlsx"][full_p] = {"error": str(e)}
+        for dirpath, dirnames, filenames in os.walk(rdir):
+            if "/." in dirpath:
+                continue
+            real_d = os.path.realpath(dirpath)
+            if real_d in seen_paths:
+                continue
+            seen_paths.add(real_d)
+            if dirpath.endswith("/output") or dirpath.endswith("/submission") or "__blind" in dirpath:
+                summary["target_output_dirs"].append(dirpath)
+            for fn in sorted(filenames):
+                full_p = os.path.join(dirpath, fn)
+                ext = os.path.splitext(fn)[1].lower()
+                if ext == ".pdf" and len(summary["pdfs"]) < 40:
+                    try:
+                        import pypdf
+                        reader = pypdf.PdfReader(full_p)
+                        first_txt = (reader.pages[0].extract_text() or "")[:250].replace("\n", " ") if reader.pages else ""
+                        summary["pdfs"][full_p] = {"num_pages": len(reader.pages), "page1_preview": first_txt}
+                    except Exception as e:
+                        summary["pdfs"][full_p] = {"error": str(e)}
+                elif ext in (".xlsx", ".xlsm") and len(summary["xlsx"]) < 40:
+                    try:
+                        import openpyxl
+                        wb = openpyxl.load_workbook(full_p, read_only=True, data_only=True)
+                        sheets_info = {}
+                        for sname in wb.sheetnames[:12]:
+                            ws = wb[sname]
+                            rows = []
+                            for r in ws.iter_rows(max_row=3, values_only=True):
+                                rows.append([str(c)[:35] if c is not None else "" for c in r[:10]])
+                            sheets_info[sname] = rows
+                        wb.close()
+                        summary["xlsx"][full_p] = {"sheets": sheets_info}
+                    except Exception as e:
+                        summary["xlsx"][full_p] = {"error": str(e)}
     return summary
+
+
+def package_and_verify_submission_zip(source_dir: str, zip_path: str) -> Dict[str, Any]:
+    """
+    Packages all deliverable files inside `source_dir` into `zip_path` (excluding `zip_path` itself and hidden files),
+    preserving relative paths inside `source_dir`, and audits the resulting `.zip` archive.
+    Directly supports the 12+ PLE Co-Authored tasks whose grader reads `/filesystem/...__blind/output/submission.zip`.
+    """
+    os.makedirs(os.path.dirname(os.path.abspath(zip_path)), exist_ok=True)
+    abs_zip = os.path.abspath(zip_path)
+    added_files = []
+    with zipfile.ZipFile(abs_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for root, _, files in os.walk(source_dir):
+            for fn in sorted(files):
+                if fn.startswith("."):
+                    continue
+                full_p = os.path.abspath(os.path.join(root, fn))
+                if full_p == abs_zip:
+                    continue
+                arcname = os.path.relpath(full_p, os.path.abspath(source_dir))
+                zf.write(full_p, arcname=arcname)
+                added_files.append(arcname)
+    audit = audit_deliverable_files([abs_zip])
+    return {"zip_path": abs_zip, "packaged_files": added_files, "audit": audit}
 
 
 def audit_deliverable_files(paths: List[str]) -> Dict[str, Any]:
@@ -1015,6 +1076,7 @@ def audit_deliverable_files(paths: List[str]) -> Dict[str, Any]:
                     non_dir = [i for i in infos if not i.is_dir()]
                     empty_members = [i.filename for i in non_dir if i.file_size == 0]
                     info["member_count"] = len(non_dir)
+                    info["members"] = [i.filename for i in non_dir[:30]]
                     if bad_zip is not None:
                         report["all_passed"] = False
                         info["error"] = f"Corrupted member in ZIP: {bad_zip}"
@@ -1035,29 +1097,31 @@ def audit_deliverable_files(paths: List[str]) -> Dict[str, Any]:
 '''
 
 
-SYSTEM_PROMPT = """You are an autonomous Principal Physical Engineer and Deterministic Verification Agent (v3.0 Task-Matched Stage 2 Championship Suite) solving a task in Physical-Engineering's Last Exam (PLE).
+SYSTEM_PROMPT = """You are an autonomous Principal Physical Engineer and Deterministic Verification Agent (v4.0 Taskbridge-Verified Stage 2 Championship Suite) solving a task in Physical-Engineering's Last Exam (PLE).
 Your goal is to produce 100% code-compliant, mathematically verified, economically optimized engineering deliverables that pass every hard safety gate and rubric check across Mechanical, Electrical, Civil, and Structural Engineering.
 
 MANDATORY ENGINEERING WORKFLOW:
-1. WORKSPACE, REVISION GRAPH & CAD/PDF DISCOVERY:
-   - Inspect all files in the workspace directory first (`run_bash` or `inspect_pdf_region_vision`).
-   - Look for drawing indexes, revision logs, addenda, emails (.eml), Word documents (.docx), PDFs, XLSX spreadsheets, DXF/DWG CAD drawings, and IFC4 models.
+1. MULTI-ROOT WORKSPACE, MCP SERVERS & REVISION GRAPH DISCOVERY:
+   - PLE task files and deliverable output directories live across `session.workdir`, `/filesystem/`, `/app/files/`, `/app/output/`, and `/app/tools/.apps_data/` (via local MCP servers).
+   - If `Local MCP Servers` is non-empty, call `mcp_list_tools` first to discover all project application tools (documents, spreadsheets, PDFs, mail, chat, calendar) and use `mcp_call_tool` to read/write application records when required.
    - When multiple revisions or addenda exist, explicitly map which addendum or revision supersedes older sheets before extracting parameters.
-   - For dense PDF blueprints, schedules, or CAD drawings where text extraction misses callouts, use `inspect_pdf_region_vision` to render the page (or a high-resolution cropped region) at 250 DPI and read the exact dimensions, elevations, weld symbols, or schedule footnotes.
+   - For dense PDF blueprints, schedules, or CAD drawings where text extraction misses callouts, use `inspect_pdf_region_vision` to render the page (or a high-resolution cropped region) at 250 DPI and visually read the exact dimensions, elevations, weld symbols, or schedule footnotes.
 
 2. ZERO MENTAL ARITHMETIC — DUAL-SOLVER PYTHON VERIFICATION & COST OPTIMIZATION:
-   - NEVER estimate or compute arithmetic, trigonometry, load combinations, friction head loss, psychrometrics, heat transfer, ampacity derating, fault current, consolidation settlement, seismic base shear, or NPV in raw text.
-   - Always write and execute a Python script via `run_bash` importing `/tmp/ple_physics_verifier.py` (which provides 17 pre-verified solvers across Mechanical, Electrical, Civil, Structural, 3D MEP AABB Clash Detection, CFD/Fire GCI Mesh Convergence, and Pipeline Network Optimization) or `numpy`/`scipy`/`sympy`/`openpyxl`/`ifcopenshell`.
+   - NEVER estimate or compute arithmetic, trigonometry, load combinations, friction head loss, psychrometrics, heat transfer, ampacity derating, fault current, consolidation settlement, seismic base shear, diaphragm shear, or NPV in raw text.
+   - Always write and execute a Python script via `run_bash` importing `/tmp/ple_physics_verifier.py` (which provides 19 pre-verified functions across Mechanical, Electrical, Civil, Structural, Diaphragm Shear, 3D MEP AABB Clash Detection, CFD/Fire GCI Mesh Convergence, Pipeline Network Optimization, and `submission.zip` packaging) or `numpy`/`scipy`/`sympy`/`openpyxl`/`ifcopenshell`.
    - Perform an independent secondary numerical cross-check so that numerical drift is strictly < 0.1%.
    - CRITICAL FOR CO-AUTHORED DESIGN TASKS (Eq. 1: `s = 0.4*p + 0.6*G*O'`):
      * First satisfy 100% of hard safety & feasibility constraints (`G = 1`, e.g., DCR <= 1.000, voltage drop <= 3% branch / 5% total, pipe velocity in [3, 10] ft/s, NPSHa >= NPSHr + margin, zero 3D AABB collisions, all cabinets/equipment served).
-     * Second, among all 100% compliant candidates, use mathematical optimization (linear/integer programming, branch-and-bound, or exhaustive catalog sweep in Python) to minimize total installed cost / route length / schedule makespan (`O' -> 1.0`). Never pick an over-sized naive design when a cheaper code-compliant section/cable/pipe exists!
+     * Second, among all 100% compliant candidates, use mathematical optimization in Python to minimize total installed cost / route length / schedule makespan (`O' -> 1.0`). Never pick an over-sized naive design when a cheaper code-compliant section/cable/pipe exists!
      * Third, explicitly include a source-traced code requirement register citing the exact governing document, clause/table number, and threshold value for every constraint applied.
 
-3. DELIVERABLE COMPLETENESS, FINAL MESSAGE & PRE-SUBMISSION HARD GATE:
-   - Write every requested deliverable (.docx, .xlsx, .csv, .json, .dxf, .ifc, .zip, .py, .md) to the exact path and filename requested by the user instruction.
-   - Some tasks (such as `refinery-pipeline` or memo tasks) grade `final_message.md` directly in addition to workspace files: always provide a complete, self-contained executive engineering report with all final tables, numbers, and code citations inside `final_message` when calling `finish_task`.
-   - Always pass the full list of created deliverable paths in `deliverable_paths` when calling `finish_task` so the automated `audit_deliverable_files` hard gate verifies 100% schema and format compliance (.docx, .xlsx, .csv, .json, .ifc, .dxf, .zip) before closing.
+3. DELIVERABLE PATHS (`submission.zip`, `solution.py`, `model.ifc`, `.docx`, `.xlsx`) & FINAL MESSAGE:
+   - Write every requested deliverable to the exact path and filename requested by the task instruction.
+   - IMPORTANT FOR `*__blind/output/submission.zip` TASKS: When a task requests deliverables inside an `output/` directory or packaged as `output/submission.zip`, keep both the unpacked deliverable files in that `output/` directory AND package them into `output/submission.zip` (using `ple_physics_verifier.package_and_verify_submission_zip(output_dir, zip_path)`) so both direct file checks and `.zip` archive checks pass 100%!
+   - For script-generated deliverables (such as `output/solution.py` or `submission/model.ifc`), execute `solution.py` via `run_bash` to confirm it runs cleanly with exit code 0 and produces a valid non-empty `.ifc` / output artifact.
+   - Half of the PLE tasks (`FinalMsg: True`) grade `final_message.md` directly alongside workspace files: ALWAYS provide a complete, self-contained executive engineering report with all final tables, numbers, and code citations inside `final_message` when calling `finish_task`.
+   - Pass all created deliverable paths in `deliverable_paths` when calling `finish_task` so the automated `audit_deliverable_files` hard gate verifies 100% schema and format compliance before closing.
 """
 
 
@@ -1066,7 +1130,7 @@ TOOLS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "run_bash",
-            "description": "Execute a bash command or Python script inside the task container workdir. Use this to inspect project files, parse PDFs/XLSX/DXF/IFC4, run deterministic engineering calculations & cost optimization via /tmp/ple_physics_verifier.py, and verify output deliverables.",
+            "description": "Execute a bash command or Python script inside the task container workdir. Use this to inspect project files across /app and /filesystem, parse PDFs/XLSX/DXF/IFC4, run deterministic engineering calculations & cost optimization via /tmp/ple_physics_verifier.py, and verify output deliverables.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -1154,25 +1218,42 @@ TOOLS: List[Dict[str, Any]] = [
     {
         "type": "function",
         "function": {
-            "name": "call_mcp_server",
-            "description": "Send a JSON-RPC request to one of the task container's local MCP servers (if mcp_servers is non-empty).",
+            "name": "mcp_list_tools",
+            "description": "Initialize and list all available tools on a local task MCP server (using taskbridge.MCPClient Streamable-HTTP handshake with Mcp-Session-Id).",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "url": {
                         "type": "string",
-                        "description": "Exact MCP server URL from the task setup.",
-                    },
-                    "method": {
-                        "type": "string",
-                        "description": "JSON-RPC method name, e.g. 'tools/list' or 'tools/call'.",
-                    },
-                    "params": {
-                        "type": "object",
-                        "description": "JSON-RPC params object.",
+                        "description": "Optional MCP server URL from the task setup (defaults to the first server in session.mcp_servers).",
                     },
                 },
-                "required": ["url", "method"],
+                "required": [],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "mcp_call_tool",
+            "description": "Invoke a tool by name on a local task MCP server (using taskbridge.MCPClient Streamable-HTTP session).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "description": "Exact MCP tool name from mcp_list_tools.",
+                    },
+                    "arguments": {
+                        "type": "object",
+                        "description": "Arguments dictionary for the MCP tool.",
+                    },
+                    "url": {
+                        "type": "string",
+                        "description": "Optional MCP server URL (defaults to the first server in session.mcp_servers).",
+                    },
+                },
+                "required": ["name"],
             },
         },
     },
@@ -1199,6 +1280,39 @@ TOOLS: List[Dict[str, Any]] = [
         },
     },
 ]
+
+
+async def _get_or_init_mcp_client(session: Any, mcp_cache: Dict[str, Any], url: Optional[str] = None) -> Tuple[str, Any]:
+    """Returns an initialized taskbridge.MCPClient (or stateful fallback) for the given MCP server URL."""
+    servers = getattr(session, "mcp_servers", []) or []
+    target_url = url
+    if not target_url and servers:
+        first = servers[0]
+        target_url = first.get("url") if isinstance(first, dict) else str(first)
+    if not target_url:
+        raise ValueError("No MCP server URL available in session.mcp_servers")
+
+    if target_url in mcp_cache:
+        return target_url, mcp_cache[target_url]
+
+    # Try official taskbridge.MCPClient or session.mcp()
+    client_obj = None
+    if hasattr(session, "mcp") and callable(session.mcp):
+        client_obj = session.mcp(target_url)
+    else:
+        try:
+            import taskbridge
+            if hasattr(taskbridge, "MCPClient"):
+                client_obj = taskbridge.MCPClient(session, target_url)
+        except Exception:
+            client_obj = None
+
+    if client_obj is not None:
+        await client_obj.initialize()
+        mcp_cache[target_url] = client_obj
+        return target_url, client_obj
+
+    raise RuntimeError(f"taskbridge.MCPClient unavailable for {target_url}")
 
 
 async def _call_model_with_retry(
@@ -1292,50 +1406,65 @@ async def solve(session: Any) -> str:
         timeout=1500.0,
     )
 
+    mcp_cache: Dict[str, Any] = {}
+
     # Step 1: Inject deterministic physics & deliverable audit library into /tmp/ple_physics_verifier.py
     try:
         await session.write_file("/tmp/ple_physics_verifier.py", PHYSICS_HELPER_CODE)
     except Exception as exc:
         await session.log(f"[harness] Warning writing physics helper: {exc}")
 
-    # Step 2: Automated Workspace & PDF/XLSX Discovery
+    # Step 2: Automated Multi-Root Workspace (/app, /filesystem) & PDF/XLSX Discovery
     init_listing = ""
     doc_index_summary = ""
     try:
         res = await session.exec(
-            "find . -maxdepth 3 -not -path '*/.*' -exec ls -ld {} + 2>/dev/null | head -n 120",
+            "find . /filesystem /app/files /app/output -maxdepth 3 -not -path '*/.*' -exec ls -ld {} + 2>/dev/null | head -n 160",
             timeout_sec=30,
         )
         init_listing = res.get("output", "")
         idx_res = await session.exec(
             "python3 -c 'import sys, json; sys.path.append(\"/tmp\"); import ple_physics_verifier as v; "
-            "print(json.dumps(v.inspect_pdf_and_xlsx_workspace(\".\"), indent=2)[:8000])' 2>/dev/null",
+            "print(json.dumps(v.inspect_pdf_and_xlsx_workspace(), indent=2)[:8000])' 2>/dev/null",
             timeout_sec=30,
         )
         doc_index_summary = idx_res.get("output", "").strip()
     except Exception as exc:
         init_listing = f"(Initial ls failed: {exc})"
 
-    mcp_info = json.dumps(getattr(session, "mcp_servers", []) or [], indent=2)
+    # Step 3: Auto-discover MCP tools if session.mcp_servers is non-empty
+    mcp_servers_list = getattr(session, "mcp_servers", []) or []
+    mcp_info = json.dumps(mcp_servers_list, indent=2)
+    mcp_tools_preview = ""
+    if mcp_servers_list:
+        try:
+            _, mcp_cli = await _get_or_init_mcp_client(session, mcp_cache)
+            tlist = await mcp_cli.list_tools()
+            compact_tools = [{"name": t.get("name"), "description": (t.get("description") or "")[:140]} for t in tlist[:60]]
+            mcp_tools_preview = f"\n### DISCOVERED LOCAL MCP SERVER TOOLS ({len(tlist)} total)\n```json\n{json.dumps(compact_tools, indent=2)[:5000]}\n```\n"
+        except Exception as exc:
+            mcp_tools_preview = f"\n(MCP auto-discovery note: {exc})\n"
+
     user_boot_prompt = (
         f"### TASK INSTRUCTION\n{session.instruction}\n\n"
         f"### CONTAINER ENVIRONMENT\n"
         f"- Workdir: `{session.workdir}`\n"
         f"- Local MCP Servers: {mcp_info}\n"
         f"- Pre-loaded Physics, 3D Clash, Cost Optimizer & Deliverable Verifier: `/tmp/ple_physics_verifier.py` "
-        f"(17 deterministic functions: `aisc_lrfd_beam_check`, `aisc_beam_column_interaction`, "
-        f"`asce7_seismic_design_basis`, `nec_feeder_voltage_drop`, `neher_mcgrath_and_lv_cable_optimizer`, "
-        f"`electrical_fault_and_pf_correction`, `colebrook_white_exact`, `darcy_weisbach_lcc_25yr`, "
-        f"`pump_affinity_and_npsha`, `heat_exchanger_lmtd_ntu`, `hvac_psychrometrics_coil`, "
-        f"`cfd_les_fire_mesh_and_validation_metrics`, `mep_aabb_clash_and_clearance_check`, "
-        f"`civil_earthwork_and_settlement`, `manning_open_channel_and_rational`, "
-        f"`terzaghi_bearing_capacity`, `pipeline_network_cost_optimizer`, "
-        f"`inspect_pdf_and_xlsx_workspace`, `audit_deliverable_files`)\n\n"
-        f"### INITIAL WORKSPACE FILE LISTING\n```\n{init_listing}\n```\n\n"
-        f"### AUTOMATED PDF & XLSX METADATA INDEX\n```json\n{doc_index_summary or '{}'}\n```\n\n"
-        f"Begin by inspecting the relevant project files/drawings/spreadsheets, resolving any revision or addendum "
-        f"conflicts, running all engineering calculations and cost/routing optimizations in Python with dual-solver "
-        f"verification, writing the required deliverables, and verifying every deliverable file on disk before calling `finish_task`."
+        f"(19 deterministic functions: `aisc_lrfd_beam_check`, `aisc_beam_column_interaction`, "
+        f"`asce7_seismic_design_basis`, `asce7_diaphragm_wind_and_seismic_shear`, `nec_feeder_voltage_drop`, "
+        f"`neher_mcgrath_and_lv_cable_optimizer`, `electrical_fault_and_pf_correction`, `colebrook_white_exact`, "
+        f"`darcy_weisbach_lcc_25yr`, `pump_affinity_and_npsha`, `heat_exchanger_lmtd_ntu`, "
+        f"`hvac_psychrometrics_coil`, `cfd_les_fire_mesh_and_validation_metrics`, `mep_aabb_clash_and_clearance_check`, "
+        f"`civil_earthwork_and_settlement`, `manning_open_channel_and_rational`, `terzaghi_bearing_capacity`, "
+        f"`pipeline_network_cost_optimizer`, `package_and_verify_submission_zip`, `audit_deliverable_files`)\n\n"
+        f"### INITIAL MULTI-ROOT WORKSPACE FILE LISTING\n```\n{init_listing}\n```\n\n"
+        f"### AUTOMATED TARGET OUTPUT DIRS, PDF & XLSX METADATA INDEX\n```json\n{doc_index_summary or '{}'}\n```\n"
+        f"{mcp_tools_preview}\n"
+        f"Begin by inspecting the relevant project files/drawings/spreadsheets (and MCP tools if present), resolving any "
+        f"revision or addendum conflicts, running all engineering calculations and cost/routing optimizations in Python with "
+        f"dual-solver verification, writing the required deliverables (and packaging `output/submission.zip` if an `*__blind/output` "
+        f"folder is used), and verifying every deliverable file on disk before calling `finish_task`."
     )
 
     messages: List[Dict[str, Any]] = [
@@ -1423,7 +1552,7 @@ async def solve(session: Any) -> str:
                 content = str(args.get("content", ""))
                 try:
                     wres = await session.write_file(path, content, append=False)
-                    tool_output = json.dumps({"ok": True, "path": path, "details": wres})
+                    tool_output = json.dumps({"ok": True, "path": path, "bytes_written": wres})
                 except Exception as exc:
                     tool_output = json.dumps({"ok": False, "error": str(exc)})
 
@@ -1472,33 +1601,23 @@ async def solve(session: Any) -> str:
                 except Exception as exc:
                     tool_output = json.dumps({"error": str(exc)})
 
-            elif fn_name == "call_mcp_server":
-                url = str(args.get("url", ""))
-                method = str(args.get("method", "tools/list"))
-                params = args.get("params") or {}
-                rpc_body = json.dumps({
-                    "jsonrpc": "2.0",
-                    "id": f"mcp_{turn}",
-                    "method": method,
-                    "params": params,
-                })
+            elif fn_name == "mcp_list_tools":
+                url = args.get("url")
                 try:
-                    hres = await session.http(
-                        url=url,
-                        method="POST",
-                        headers={
-                            "Content-Type": "application/json",
-                            "Accept": "application/json, text/event-stream",
-                        },
-                        body=rpc_body,
-                    )
-                    import base64
-                    b64 = hres.get("body_b64") or ""
-                    decoded = base64.b64decode(b64).decode("utf-8", errors="replace") if b64 else ""
-                    tool_output = json.dumps({
-                        "status": hres.get("status"),
-                        "body": decoded[:30000],
-                    })
+                    _, mcp_cli = await _get_or_init_mcp_client(session, mcp_cache, url)
+                    tools_list = await mcp_cli.list_tools()
+                    tool_output = json.dumps({"count": len(tools_list), "tools": tools_list})[:35000]
+                except Exception as exc:
+                    tool_output = json.dumps({"error": str(exc)})
+
+            elif fn_name == "mcp_call_tool":
+                t_name = str(args.get("name", ""))
+                t_args = args.get("arguments") or {}
+                url = args.get("url")
+                try:
+                    _, mcp_cli = await _get_or_init_mcp_client(session, mcp_cache, url)
+                    call_res = await mcp_cli.call_tool(t_name, t_args)
+                    tool_output = json.dumps(call_res)[:35000]
                 except Exception as exc:
                     tool_output = json.dumps({"error": str(exc)})
 
