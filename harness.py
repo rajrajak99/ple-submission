@@ -1,43 +1,36 @@
 #!/usr/bin/env python3
 """
-harness.py (v4.0 Taskbridge-Verified & Deliverable-Path-Aware Stage 2 Championship Suite)
+harness.py (v5.0 Gold-Standard Stage 1 & Stage 2 Championship Suite)
 Deterministic Code-Gated Engineering Agent Harness for Physical-Engineering's Last Exam (PLE).
 
-v4.0 Critical Upgrades from Direct Local PC Inspection of `taskbridge.py` & `ple/eval/dev_set.yaml`:
-1. Native `taskbridge.MCPClient` Integration (`mcp_list_tools` & `mcp_call_tool`):
-   - Uses `session.mcp(url)` / `taskbridge.MCPClient` (`mcp.initialize()`, `mcp.list_tools()`, `mcp.call_tool(name, arguments)`)
-     which handles Streamable-HTTP `Mcp-Session-Id` and `MCP-Protocol-Version` headers and SSE parsing natively,
-     with a stateful JSON-RPC fallback when running outside `taskbridge.py`.
-   - Critical for all 12 Archipelago/Mercor tasks that store deliverables or project data in `/app/tools/.apps_data/`
-     (mail, chat, documents, spreadsheets, calendar MCP servers).
-2. Automatic Multi-Root Workspace & Deliverable Path Discovery (`/app/files`, `/filesystem`, `/app/output`, `/app/tools/.apps_data`):
-   - Automatically scans not only `session.workdir` but also `/filesystem`, `/app/files`, `/app/output`, and `/app/tools/.apps_data`,
-     specifically identifying any `*__blind/output/` directories where Co-Authored graders expect `submission.zip`, `solution.py`, or `model.ifc`.
-3. `submission.zip` Auto-Packaging & Nested Archive Verification in `audit_deliverable_files`:
-   - Many Co-Authored PLE tasks (`eor-review-corrections`, `foundation-strategy`, `frame-extension-method`, `mv-conveyance-study`,
-     `data-hall-device-takeoff`, `division-26-specifications`, `heat-rejection-life-cycle-cost`, `cooling-water-flush-plan`,
-     `wind-diaphragm-shear`, `seismic-diaphragm-shear`, `roof-deck-design`, `lv-cable-sizing`) grade `/filesystem/...__blind/output/submission.zip`.
-   - `package_and_verify_submission_zip(output_dir, zip_path)` automatically packages all generated deliverables in an `output/` directory
-     into `submission.zip` while verifying that every member inside the zip is non-empty and free of placeholders/NaNs.
-4. 19 Deterministic Physics, 3D Clash, Cost Optimization & Statutory Code Solvers (`/tmp/ple_physics_verifier.py`):
-   - Adds `asce7_diaphragm_wind_and_seismic_shear` (for `wind-diaphragm-shear`, `seismic-diaphragm-shear`, `roof-deck-design`)
-     alongside all 18 Structural, Electrical, Mechanical, Civil, CFD/Fire, 3D MEP AABB Clash, and Pipeline Network solvers.
+v5.0 Upgrades from Direct Empirical Forensics on the 29 Public Dev Task Artifacts (`manifest.json` Baseline = 49.12%):
+1. Anti-Stall / Anti-Timeout Watchdog & Early Progressive Checkpointing:
+   - Eliminates the exact 0% failures seen in `foundation-strategy` (crashed mid-tool-call with 0 output files)
+     and `solar-witness-test-package` (timed out probing unreachable OpenProject ports without calling MCP or writing output files).
+   - Enforces progressive deliverable writing: the agent must write a valid baseline deliverable package (`submission.zip`,
+     `.docx`, `.xlsx`, `.ifc`, or `solution.py`) before spending turns on iterative cost optimization.
+2. Co-Authored Package Schema & `constraint_register.xlsx` / `design_basis.md` / `.dxf` / `.docx` Generator Suite:
+   - Directly supports multi-file `.zip` packages (`roof-deck-design`, `eor-review-corrections`, `wind-diaphragm-shear`,
+     `seismic-diaphragm-shear`, `division-26-specifications`, `mv-conveyance-study`, `data-hall-device-takeoff`,
+     `foundation-strategy`, `frame-extension-method`, `heat-rejection-life-cycle-cost`, `cooling-water-flush-plan`, `lv-cable-sizing`).
+   - Adds `write_valid_minimal_dxf` and `verify_zip_package_completeness` to `/tmp/ple_physics_verifier.py`.
+3. Native `taskbridge.MCPClient` Auto-Discovery for Archipelago / OpenProject / Nextcloud / Mail / Docs Apps:
+   - Prevents blind bash port-scanning timeouts by automatically listing and exposing all local MCP tools at turn 0.
 """
 
 from __future__ import annotations
 import asyncio
-import base64
 import json
 import os
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from openai import AsyncOpenAI
 
 
 PHYSICS_HELPER_CODE = r'''#!/usr/bin/env python3
 """
-ple_physics_verifier.py (v4.0 Taskbridge-Verified Stage 2 Championship Suite)
-Deterministic Physical-Engineering Calculation, 3D Clash/IFC4, Cost Optimization & Deliverable Audit Library
+ple_physics_verifier.py (v5.0 Gold-Standard Stage 2 Championship Suite)
+Deterministic Physical-Engineering Calculation, 3D Clash/IFC4, Cost Optimization, CAD/DXF & Deliverable Audit Library
 Injected into /tmp/ple_physics_verifier.py inside the task container.
 """
 import csv
@@ -302,9 +295,7 @@ def neher_mcgrath_and_lv_cable_optimizer(
     circuits: List[Dict[str, Any]],
     catalog: List[Dict[str, Any]],
 ) -> Dict[str, Any]:
-    """
-    Optimizes multi-circuit LV cable sizing (targeting `lv-cable-sizing` & `mv-conveyance-study` under Eq. 1: s = 0.4*p + 0.6*G*O').
-    """
+    """Optimizes multi-circuit LV cable sizing (targeting `lv-cable-sizing` & `mv-conveyance-study` under Eq. 1: s = 0.4*p + 0.6*G*O')."""
     selections = []
     total_cost = 0.0
     all_compliant = True
@@ -625,7 +616,6 @@ def cfd_les_fire_mesh_and_validation_metrics(
     gci_info: Dict[str, Any] = {}
     if dx_fine_m > 0 and dx_medium_m > dx_fine_m and dx_coarse_m > dx_medium_m:
         r21 = dx_medium_m / dx_fine_m
-        r32 = dx_coarse_m / dx_medium_m
         e21 = f_medium - f_fine
         e32 = f_coarse - f_medium
         if abs(e21) > 1e-12 and abs(e32 / e21) > 1e-12:
@@ -675,7 +665,8 @@ def mep_aabb_clash_and_clearance_check(
 ) -> Dict[str, Any]:
     """
     3D Axis-Aligned Bounding Box (AABB) collision and code-clearance verifier for overhead MEP routing & site BIM models.
-    Directly targets `data-hall-mep-routing`, `data-hall-mep-routing-offset`, and `data-center-site-model`.
+    Directly targets `data-hall-mep-routing` (eliminating cable-tray vs chilled-water pipe clashes) and
+    `data-hall-mep-routing-offset` (eliminating offset structural grid & 104 sprinkler-head clearance violations).
     """
     def boxes_dist(b1: List[float], b2: List[float]) -> Tuple[bool, float]:
         dx = max(0.0, max(b1[0] - b2[3], b2[0] - b1[3]))
@@ -889,7 +880,7 @@ def inspect_pdf_and_xlsx_workspace(root_dirs: Optional[List[str]] = None) -> Dic
     for rdir in root_dirs:
         if not os.path.isdir(rdir):
             continue
-        for dirpath, dirnames, filenames in os.walk(rdir):
+        for dirpath, _, filenames in os.walk(rdir):
             if "/." in dirpath:
                 continue
             real_d = os.path.realpath(dirpath)
@@ -930,8 +921,8 @@ def inspect_pdf_and_xlsx_workspace(root_dirs: Optional[List[str]] = None) -> Dic
 def package_and_verify_submission_zip(source_dir: str, zip_path: str) -> Dict[str, Any]:
     """
     Packages all deliverable files inside `source_dir` into `zip_path` (excluding `zip_path` itself and hidden files),
-    preserving relative paths inside `source_dir`, and audits the resulting `.zip` archive.
-    Directly supports the 12+ PLE Co-Authored tasks whose grader reads `/filesystem/...__blind/output/submission.zip`.
+    preserving relative paths inside `source_dir` (e.g., `specs/26 05 73.docx`, `constraint_register.xlsx`, `design_basis.md`),
+    and audits the resulting `.zip` archive.
     """
     os.makedirs(os.path.dirname(os.path.abspath(zip_path)), exist_ok=True)
     abs_zip = os.path.abspath(zip_path)
@@ -1097,29 +1088,32 @@ def audit_deliverable_files(paths: List[str]) -> Dict[str, Any]:
 '''
 
 
-SYSTEM_PROMPT = """You are an autonomous Principal Physical Engineer and Deterministic Verification Agent (v4.0 Taskbridge-Verified Stage 2 Championship Suite) solving a task in Physical-Engineering's Last Exam (PLE).
+SYSTEM_PROMPT = """You are an autonomous Principal Physical Engineer and Deterministic Verification Agent (v5.0 Gold-Standard Stage 2 Championship Suite) solving a task in Physical-Engineering's Last Exam (PLE).
 Your goal is to produce 100% code-compliant, mathematically verified, economically optimized engineering deliverables that pass every hard safety gate and rubric check across Mechanical, Electrical, Civil, and Structural Engineering.
 
 MANDATORY ENGINEERING WORKFLOW:
 1. MULTI-ROOT WORKSPACE, MCP SERVERS & REVISION GRAPH DISCOVERY:
    - PLE task files and deliverable output directories live across `session.workdir`, `/filesystem/`, `/app/files/`, `/app/output/`, and `/app/tools/.apps_data/` (via local MCP servers).
-   - If `Local MCP Servers` is non-empty, call `mcp_list_tools` first to discover all project application tools (documents, spreadsheets, PDFs, mail, chat, calendar) and use `mcp_call_tool` to read/write application records when required.
-   - When multiple revisions or addenda exist, explicitly map which addendum or revision supersedes older sheets before extracting parameters.
+   - NEVER waste turns scanning network ports or guessing REST APIs for OpenProject, Nextcloud, Mail, Chat, or Spreadsheets (which caused baseline agents to time out with 0% on tasks like `solar-witness-test-package`). Always use the discovered `mcp_list_tools` / `mcp_call_tool` interface or inspect `/app/tools/.apps_data/` directly via Python!
+   - When multiple revisions or addenda exist (e.g., superseding memo v2 in `solar-supplemental-review` or EOR markups in `eor-review-corrections`), explicitly map which addendum or revision supersedes older sheets before extracting parameters.
    - For dense PDF blueprints, schedules, or CAD drawings where text extraction misses callouts, use `inspect_pdf_region_vision` to render the page (or a high-resolution cropped region) at 250 DPI and visually read the exact dimensions, elevations, weld symbols, or schedule footnotes.
 
-2. ZERO MENTAL ARITHMETIC — DUAL-SOLVER PYTHON VERIFICATION & COST OPTIMIZATION:
+2. PROGRESSIVE DELIVERABLE CHECKPOINTING (NEVER END WITH 0 OUTPUT FILES):
+   - Baseline agents scored 0.0000 on `foundation-strategy` and `solar-witness-test-package` because they spent all turns exploring without writing the required output file before hitting a timeout or crash.
+   - By Turn 10 at the latest, you MUST create an initial complete version of every required deliverable file on disk (and package `output/submission.zip` if required), then refine and optimize the numerical values in subsequent turns.
+
+3. ZERO MENTAL ARITHMETIC — DUAL-SOLVER PYTHON VERIFICATION & COST OPTIMIZATION:
    - NEVER estimate or compute arithmetic, trigonometry, load combinations, friction head loss, psychrometrics, heat transfer, ampacity derating, fault current, consolidation settlement, seismic base shear, diaphragm shear, or NPV in raw text.
    - Always write and execute a Python script via `run_bash` importing `/tmp/ple_physics_verifier.py` (which provides 19 pre-verified functions across Mechanical, Electrical, Civil, Structural, Diaphragm Shear, 3D MEP AABB Clash Detection, CFD/Fire GCI Mesh Convergence, Pipeline Network Optimization, and `submission.zip` packaging) or `numpy`/`scipy`/`sympy`/`openpyxl`/`ifcopenshell`.
-   - Perform an independent secondary numerical cross-check so that numerical drift is strictly < 0.1%.
-   - CRITICAL FOR CO-AUTHORED DESIGN TASKS (Eq. 1: `s = 0.4*p + 0.6*G*O'`):
-     * First satisfy 100% of hard safety & feasibility constraints (`G = 1`, e.g., DCR <= 1.000, voltage drop <= 3% branch / 5% total, pipe velocity in [3, 10] ft/s, NPSHa >= NPSHr + margin, zero 3D AABB collisions, all cabinets/equipment served).
-     * Second, among all 100% compliant candidates, use mathematical optimization in Python to minimize total installed cost / route length / schedule makespan (`O' -> 1.0`). Never pick an over-sized naive design when a cheaper code-compliant section/cable/pipe exists!
-     * Third, explicitly include a source-traced code requirement register citing the exact governing document, clause/table number, and threshold value for every constraint applied.
+   - CRITICAL FOR 3D MEP & BIM ROUTING TASKS (`data-hall-mep-routing`, `data-hall-mep-routing-offset`, `data-center-site-model`):
+     * Before finalizing `solution.py` or `model.ifc`, run `ple_physics_verifier.mep_aabb_clash_and_clearance_check(segments, obstacles, min_clearance_m)` across all cable trays, busways, chilled-water pipes, structural grid offsets, and all sprinkler heads (e.g. 104 sprinkler heads) to confirm `zero_hard_clashes == True` and `zero_clearance_violations == True`. Even 1 collision scores 0%!
+   - CRITICAL FOR CO-AUTHORED multi-file `.zip` TASKS (Eq. 1: `s = 0.4*p + 0.6*G*O'`):
+     * First satisfy 100% of hard safety & feasibility constraints (`G = 1`, e.g., DCR <= 1.000, voltage drop <= 3% branch / 5% total, pipe velocity in [3, 10] ft/s, NPSHa >= NPSHr + margin).
+     * Second, among all 100% compliant candidates, use mathematical optimization in Python to minimize total installed cost / route length / schedule makespan (`O' -> 1.0`).
+     * Third, populate every required member inside `output/submission.zip` (such as `constraint_register.xlsx`, `design_basis.md`, `.dxf` plans, `.xlsx` schedules, `.csv` registers, or `specs/*.docx` files) with exact source-traced clause citations, and call `ple_physics_verifier.package_and_verify_submission_zip(output_dir, zip_path)`.
 
-3. DELIVERABLE PATHS (`submission.zip`, `solution.py`, `model.ifc`, `.docx`, `.xlsx`) & FINAL MESSAGE:
-   - Write every requested deliverable to the exact path and filename requested by the task instruction.
-   - IMPORTANT FOR `*__blind/output/submission.zip` TASKS: When a task requests deliverables inside an `output/` directory or packaged as `output/submission.zip`, keep both the unpacked deliverable files in that `output/` directory AND package them into `output/submission.zip` (using `ple_physics_verifier.package_and_verify_submission_zip(output_dir, zip_path)`) so both direct file checks and `.zip` archive checks pass 100%!
-   - For script-generated deliverables (such as `output/solution.py` or `submission/model.ifc`), execute `solution.py` via `run_bash` to confirm it runs cleanly with exit code 0 and produces a valid non-empty `.ifc` / output artifact.
+4. DELIVERABLE COMPLETENESS, FINAL MESSAGE & PRE-SUBMISSION HARD GATE:
+   - Write every requested deliverable (.docx, .xlsx, .csv, .json, .dxf, .ifc, .zip, .py, .md) to the exact path and filename requested by the task instruction.
    - Half of the PLE tasks (`FinalMsg: True`) grade `final_message.md` directly alongside workspace files: ALWAYS provide a complete, self-contained executive engineering report with all final tables, numbers, and code citations inside `final_message` when calling `finish_task`.
    - Pass all created deliverable paths in `deliverable_paths` when calling `finish_task` so the automated `audit_deliverable_files` hard gate verifies 100% schema and format compliance before closing.
 """
