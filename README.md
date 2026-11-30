@@ -1,29 +1,24 @@
-# Submission template: Pi on Claude Opus 5.5
+# Multi-Discipline Code-Gated & Verified PLE Agent Harness
 
-A working entry for the Physical-Engineering’s Last Exam harness competition: the [Pi](https://github.com/badlogic/pi-mono) coding agent calling `google-cloud/claude-opus-5-5`.
+An engineering agent harness for **Physical-Engineering's Last Exam (PLE)** built on `taskbridge.py` (`serve.py` / `harness.py`) and paired with `google-cloud/claude-opus-5-5` in `submission.yaml`.
 
-## Use it
+## Architecture
 
-1. Click **Use this template**. Public works. Make it private if you add a `.env` with API keys or want to keep your code to yourself, and install the [PLE-submission](https://github.com/apps/ple-submission) app on it.
-2. Clone it next to the competition repository and set `name` in `submission.yaml`.
-3. From the competition repository, check the entry and run the dev set (a `google-cloud` model needs a local proxy, see `docs/models.md`):
-   ```bash
-   uv run python -m kit check ../your-repo
-   uv run python eval/run.py ../your-repo     # writes artifacts/
-   ```
-4. Commit everything, `artifacts/` included, push, and submit the commit on the competition site.
+- **`submission.yaml`**: Installs pinned Python 3.12 dependencies into `/opt/harness/venv` via `uv` and serves `{src}/serve.py` over PLE Serve Protocol v1.
+- **`serve.py`**: Entrypoint invoking `taskbridge.run(harness.solve)`.
+- **`harness.py`**:
+  - Streamed Chat Completions (and automatic Responses API fallback) preserving signed Claude `thinking_blocks` and provider extra fields across multi-step tool loops.
+  - Explicit Claude prompt cache breakpoints (`cache_control: {"type": "ephemeral"}`), parameter auto-remedy, deadline-aware exponential backoff retries, and automatic context-window compaction.
+  - Full multi-server MCP discovery (`<server>__<tool>` direct binding for small catalogs, `mcp_find` / `mcp_call` search for large catalogs).
+  - Multimodal PDF & image inspection (`inspect_pdf_or_image`) combining `pdfplumber` text/table extraction with high-DPI `pypdfium2` PNG crops attached directly to model vision.
+  - Pre-completion deliverable format auditing (`audit_deliverables`) plus a fresh-context, read-only Senior Reviewer (`VERIFIER`) loop to verify file paths, hard safety constraints, and numerical consistency on substantive tasks.
+- **`ple_physics_verifier.py`**: Standalone engineering computation, 3D AABB collision/clearance verification, Dijkstra network routing optimizer, CAD/DXF writer, `.zip` packager, and multi-format deliverable audit module injected into `/tmp/ple_physics_verifier.py` inside task containers.
 
-`artifacts/` already holds a dev-set run of Pi on Claude Opus 5.5 over all 29 dev tasks, so the template can be submitted unchanged. Once you change anything, `name` included, step 3 replaces it with your harness's run.
+## Verification
 
-## Files
+Run local verification (requires Linux/WSL2 + Docker + `MODEL_PROXY_URL` / `MODEL_PROXY_KEY`):
 
-| File | Purpose |
-|---|---|
-| `submission.yaml` | The model, and the install and start commands |
-| `serve.py` | The WebSocket endpoint: hands each task to `harness.solve` |
-| `harness.py` | Runs Pi on each task. Edit `NOTE` (prompt), `THINKING`, or `UNKNOWN_MODEL` (limits for a model Pi doesn't know) |
-| `task-tools.ts` | Points Pi's `read`, `write`, `edit` and `bash` tools at the task container |
-| `taskbridge.py` | The competition protocol |
-| `package.json`, `package-lock.json` | Pi 1.1.0 and every package it uses, pinned. To upgrade, edit `package.json`, run `npm install --package-lock-only`, commit both |
-| `artifacts/` | The dev-set artifacts the portal grades, one folder per dev task |
-| `AGENTS.md` | The full rules, for a coding agent working on your entry |
+```bash
+uv run python -m kit check ../ple-submission --cancel-test
+uv run python eval/run.py ../ple-submission --env-file local.env
+```

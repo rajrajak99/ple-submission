@@ -1,0 +1,2 @@
+# Ensure consistent LF line endings across Windows/Linux builds
+* text=auto eol=lf

@@ -1,7 +1,10 @@
 name: kavach-ple-verifier-v1
 model_api: google-cloud/claude-opus-5-5
-install: pip install -r requirements.txt
-serve: python3 serve.py
+install: >-
+  uv venv --python 3.12 /opt/harness/venv
+  && uv pip install --python /opt/harness/venv/bin/python -r {src}/requirements.txt
+serve: /opt/harness/venv/bin/python {src}/serve.py
 env:
   MAX_OUTPUT_TOKENS: "32000"
+  COMPACT_AT_TOKENS: "150000"
   REASONING_EFFORT: "max"
