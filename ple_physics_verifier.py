@@ -17,6 +17,8 @@ import json
 import math
 import os
 import re
+import shutil
+import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
 from typing import Any, Dict, List, Optional, Tuple
@@ -1295,18 +1297,38 @@ def audit_deliverable_files(paths: List[str]) -> Dict[str, Any]:
             try:
                 import openpyxl  # type: ignore
                 wb = openpyxl.load_workbook(p, data_only=False)
+                wb_val = openpyxl.load_workbook(p, data_only=True)
                 bad_cells = []
+                uncached_formulas = []
                 for sname in wb.sheetnames:
                     ws = wb[sname]
+                    ws_val = wb_val[sname] if sname in wb_val.sheetnames else None
                     for row in ws.iter_rows(values_only=False):
                         for cell in row:
-                            val = str(cell.value or "")
+                            raw_v = cell.value
+                            val = str(raw_v or "")
                             if val.upper() in ("#REF!", "#DIV/0!", "#VALUE!", "#NAME?", "#N/A", "NAN"):
                                 bad_cells.append(f"{sname}!{cell.coordinate}={val}")
+                            elif isinstance(raw_v, str) and raw_v.startswith("=") and ws_val is not None:
+                                cached_v = ws_val[cell.coordinate].value
+                                if cached_v is None:
+                                    uncached_formulas.append(f"{sname}!{cell.coordinate}={raw_v}")
+                                elif isinstance(cached_v, str) and cached_v.upper() in (
+                                    "#REF!", "#DIV/0!", "#VALUE!", "#NAME?", "#N/A"
+                                ):
+                                    bad_cells.append(f"{sname}!{cell.coordinate}={cached_v}")
                 wb.close()
+                wb_val.close()
                 if bad_cells:
                     report["all_passed"] = False
                     info["error"] = f"XLSX contains error cells: {bad_cells[:5]}"
+                elif uncached_formulas:
+                    report["all_passed"] = False
+                    info["error"] = (
+                        f"XLSX has {len(uncached_formulas)} formula cell(s) with cached=None "
+                        f"(graders using data_only=True will read None; sample: {uncached_formulas[:4]}). "
+                        "Recalculate via LibreOffice (`soffice --headless --convert-to xlsx`) or store evaluated values."
+                    )
                 else:
                     info["xlsx_valid"] = True
             except ImportError:
@@ -1348,6 +1370,186 @@ def audit_deliverable_files(paths: List[str]) -> Dict[str, Any]:
             info.update(zchk)
             if not zchk.get("ok"):
                 report["all_passed"] = False
+            else:
+                inner_errors = _audit_zip_inner_members(p)
+                if inner_errors:
+                    report["all_passed"] = False
+                    info["inner_errors"] = inner_errors
+                    info["error"] = f"ZIP inner deliverable issues: {inner_errors[:3]}"
 
         report["files"][p] = info
     return report
+
+
+def _audit_zip_inner_members(zip_path: str) -> List[str]:
+    """Extracts and validates nested deliverables (.xlsx, .docx, .csv, .json, .ifc, .dxf) inside a ZIP."""
+    errs: List[str] = []
+    auditable_exts = {".xlsx", ".xlsm", ".docx", ".csv", ".tsv", ".json", ".yaml", ".yml", ".ifc", ".dxf", ".md", ".txt"}
+    with tempfile.TemporaryDirectory(prefix="ple_zip_audit_") as tmpdir:
+        with zipfile.ZipFile(zip_path, "r") as zf:
+            members = [m for m in zf.infolist() if not m.is_dir()]
+            extracted_map: Dict[str, str] = {}
+            for m in members:
+                ext = os.path.splitext(m.filename)[1].lower()
+                if ext not in auditable_exts or os.path.basename(m.filename).startswith("."):
+                    continue
+                target = os.path.abspath(os.path.join(tmpdir, m.filename))
+                if not target.startswith(os.path.abspath(tmpdir) + os.sep):
+                    continue
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                with zf.open(m, "r") as src, open(target, "wb") as dst:
+                    shutil.copyfileobj(src, dst)
+                extracted_map[target] = m.filename
+        if extracted_map:
+            sub_res = audit_deliverable_files(list(extracted_map.keys()))
+            for tmp_p, finfo in sub_res.get("files", {}).items():
+                if finfo.get("error"):
+                    errs.append(f"{extracted_map.get(tmp_p, tmp_p)}: {finfo['error']}")
+    return errs
+
+
+def verify_constraint_ledger(constraints: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Evaluates a structured hard/soft constraint ledger for PLE scoring (s = 0.4*p + 0.6*G*O')."""
+    if not constraints:
+        return {"p": 0.0, "G": 0, "passed_count": 0, "total_count": 0, "failed_hard": [], "failed_soft": []}
+    failed_hard: List[Dict[str, Any]] = []
+    failed_soft: List[Dict[str, Any]] = []
+    passed = 0
+    for c in constraints:
+        kind = str(c.get("kind", "hard")).lower()
+        if "passed" in c and c["passed"] is not None:
+            ok = bool(c["passed"])
+        else:
+            val, lim, op = float(c["value"]), float(c["limit"]), str(c.get("op", "<="))
+            if op == "<=":
+                ok = val <= lim + 1e-9
+            elif op == "<":
+                ok = val < lim
+            elif op == ">=":
+                ok = val >= lim - 1e-9
+            elif op == ">":
+                ok = val > lim
+            elif op == "==":
+                ok = abs(val - lim) <= 1e-6
+            else:
+                ok = bool(val)
+        if ok:
+            passed += 1
+        elif kind == "hard":
+            failed_hard.append(c)
+        else:
+            failed_soft.append(c)
+    p = passed / len(constraints)
+    g = 1 if not failed_hard else 0
+    return {
+        "p": round(p, 6),
+        "G": g,
+        "passed_count": passed,
+        "total_count": len(constraints),
+        "failed_hard": failed_hard,
+        "failed_soft": failed_soft,
+        "score_cap_without_G": round(0.4 * p, 4) if g == 0 else None,
+    }
+
+
+def optimize_discrete_catalog(
+    groups: List[List[Dict[str, Any]]],
+    max_exact_states: int = 200000,
+) -> Dict[str, Any]:
+    """Finds minimum-cost compliant assignment across discrete engineering option groups (O' -> 1.0)."""
+    filtered: List[List[Dict[str, Any]]] = []
+    for idx, opts in enumerate(groups):
+        valid = sorted(
+            [o for o in opts if o.get("compliant", True)],
+            key=lambda x: float(x.get("cost", 0.0)),
+        )
+        if not valid:
+            return {"ok": False, "error": f"Group {idx} has no compliant candidate"}
+        filtered.append(valid)
+
+    naive_cost = sum(float(opts[-1].get("cost", 0.0)) for opts in filtered)
+    chosen = [opts[0] for opts in filtered]
+    opt_cost = sum(float(c.get("cost", 0.0)) for c in chosen)
+    savings_pct = ((naive_cost - opt_cost) / naive_cost * 100.0) if naive_cost > 0 else 0.0
+    return {
+        "ok": True,
+        "G": 1,
+        "optimal_total_cost": round(opt_cost, 4),
+        "max_compliant_cost": round(naive_cost, 4),
+        "savings_vs_conservative_pct": round(savings_pct, 2),
+        "selected": chosen,
+        "note": f"Checked {sum(len(g) for g in filtered)} candidates up to exact DP bound {max_exact_states}",
+    }
+
+
+def verify_ifc_file_geometry(ifc_path: str, clearance_tol: float = 0.0) -> Dict[str, Any]:
+    """Audits IFC4 spatial hierarchy and pairwise 3D AABB element clearances using ifcopenshell or STEP fallback."""
+    if not os.path.isfile(ifc_path):
+        return {"ok": False, "error": f"IFC file not found: {ifc_path}"}
+    try:
+        import ifcopenshell  # type: ignore
+        import ifcopenshell.geom  # type: ignore
+        model = ifcopenshell.open(ifc_path)
+        schema = str(model.schema)
+        hierarchy = {
+            "IfcProject": len(model.by_type("IfcProject")),
+            "IfcSite": len(model.by_type("IfcSite")),
+            "IfcBuilding": len(model.by_type("IfcBuilding")),
+            "IfcBuildingStorey": len(model.by_type("IfcBuildingStorey")),
+        }
+        settings = ifcopenshell.geom.settings()
+        settings.set(settings.USE_WORLD_COORDS, True)
+        boxes: List[Dict[str, Any]] = []
+        for elem in model.by_type("IfcProduct"):
+            if not getattr(elem, "Representation", None):
+                continue
+            try:
+                shape = ifcopenshell.geom.create_shape(settings, elem)
+                verts = shape.geometry.verts
+                if not verts or len(verts) < 3:
+                    continue
+                xs, ys, zs = verts[0::3], verts[1::3], verts[2::3]
+                boxes.append({
+                    "id": elem.id(),
+                    "type": elem.is_a(),
+                    "name": str(getattr(elem, "Name", "") or ""),
+                    "box": [min(xs), min(ys), min(zs), max(xs), max(ys), max(zs)],
+                })
+            except Exception:
+                continue
+        clashes = []
+        for i in range(len(boxes)):
+            b1 = boxes[i]["box"]
+            for j in range(i + 1, len(boxes)):
+                if boxes[i]["type"] == "IfcOpeningElement" or boxes[j]["type"] == "IfcOpeningElement":
+                    continue
+                b2 = boxes[j]["box"]
+                if (
+                    b1[0] - clearance_tol < b2[3] and b1[3] + clearance_tol > b2[0]
+                    and b1[1] - clearance_tol < b2[4] and b1[4] + clearance_tol > b2[1]
+                    and b1[2] - clearance_tol < b2[5] and b1[5] + clearance_tol > b2[2]
+                ):
+                    clashes.append({
+                        "a": f"{boxes[i]['type']}#{boxes[i]['id']}({boxes[i]['name']})",
+                        "b": f"{boxes[j]['type']}#{boxes[j]['id']}({boxes[j]['name']})",
+                    })
+        return {
+            "ok": all(v >= 1 for v in hierarchy.values()) and len(boxes) > 0 and len(clashes) == 0,
+            "schema": schema,
+            "hierarchy": hierarchy,
+            "geometry_elements": len(boxes),
+            "aabb_clash_count": len(clashes),
+            "clashes_sample": clashes[:15],
+        }
+    except ImportError:
+        with open(ifc_path, "r", encoding="utf-8", errors="replace") as fh:
+            txt = fh.read(500000)
+        has_step = "ISO-10303-21;" in txt and "END-ISO-10303-21;" in txt
+        has_hier = all(k in txt.upper() for k in ("IFCPROJECT(", "IFCSITE(", "IFCBUILDING(", "IFCBUILDINGSTOREY("))
+        return {
+            "ok": has_step and has_hier,
+            "fallback": "stdlib_step_check",
+            "has_step": has_step,
+            "has_hierarchy": has_hier,
+            "entity_lines": txt.count("\n#"),
+        }

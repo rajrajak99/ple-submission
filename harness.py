@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """
-harness.py (v6.0 Verified Multi-Discipline Engineering Agent Harness)
+harness.py (v7.0 Rank-1 Verified Multi-Discipline Engineering Agent Harness)
 Combines battle-tested OpenAI/Claude/Gemini streaming, signed thinking-block
 preservation, prompt caching, automatic context compaction, full multi-server
-MCP discovery, real multimodal PDF/image vision, deterministic engineering
-verification (/tmp/ple_physics_verifier.py), and an independent fresh-context
-Critic/Verifier loop prior to task completion.
+MCP discovery + state read-back, real multimodal PDF/image vision, CAD/IFC 3D
+clash & visual inspection, early deliverable checkpointing, G=1/O'->1.0
+optimization loops, and an independent fresh-context Critic/Verifier pass.
 """
 
 from __future__ import annotations
@@ -129,35 +129,38 @@ def get_client() -> openai.AsyncOpenAI:
 SYSTEM_PROMPT = """You are an autonomous Principal Physical Engineer solving a task inside an isolated Linux container (no internet access). Your built-in tools act inside it starting in `{workdir}`: `bash`, `read_file`, `write_file`, `edit_file`, `inspect_pdf_or_image`, and `audit_deliverables`.{mcp}
 
 MANDATORY ENGINEERING WORKFLOW:
-1. READ & DISCOVER THOROUGHLY:
-   - Read the full instruction carefully. Inspect relevant files across `{workdir}`, `/app`, `/filesystem`, and any `/app/tools/.apps_data/` directories (plus any MCP tools) before writing deliverables.
+1. READ, DISCOVER & EXTRACT CONSTRAINT LEDGER FIRST:
+   - Read the full instruction and inspect files across `{workdir}`, `/app`, `/filesystem`, and `/app/tools/.apps_data/` (plus any MCP tools) before writing deliverables.
    - Check dates, addenda, and revision numbers when multiple documents exist so superseding revisions always override older sheets.
    - For PDF plans, drawings, schedules, or scanned exhibits, use `inspect_pdf_or_image` to extract text/tables AND visually read high-resolution rendered crops.
+   - Build an explicit constraint checklist (`verify_constraint_ledger` in `/tmp/ple_physics_verifier.py`) covering every code limit, safety margin, clearance, filename, and revision rule. Missing even ONE hard constraint sets `G=0` and caps score at `0.40`.
 2. STRICT SCOPE ON SIMPLE TASKS:
    - When the task explicitly asks for specific output file(s) and says not to create any other files, obey strictly: create only the requested file(s) with exact content, verify them, and reply concisely.
-3. ZERO MENTAL ARITHMETIC — PYTHON VERIFICATION & OPTIMIZATION:
-   - Never guess engineering calculations, unit conversions, load combinations, LTB buckling, diaphragm shear, NEC voltage drop/derating, Colebrook-White hydraulics, psychrometrics, CFD/GCI convergence, 3D MEP AABB clash/clearance checks, settlement, or life-cycle costs in prose.
-   - Write and run Python verification scripts via `bash`. When helpful, `/tmp/ple_physics_verifier.py` is pre-loaded with verified functions (`aisc_lrfd_beam_check`, `select_optimal_aisc_beam`, `aisc_beam_column_interaction`, `asce7_seismic_design_basis`, `asce7_diaphragm_wind_and_seismic_shear`, `nec_feeder_voltage_drop`, `neher_mcgrath_and_lv_cable_optimizer`, `electrical_fault_and_pf_correction`, `colebrook_white_exact`, `darcy_weisbach_lcc_25yr`, `pump_affinity_and_npsha`, `heat_exchanger_lmtd_ntu`, `hvac_psychrometrics_coil`, `cfd_les_fire_mesh_and_validation_metrics`, `segment_to_aabb`, `mep_aabb_clash_and_clearance_check`, `civil_earthwork_and_settlement`, `manning_open_channel_and_rational`, `terzaghi_bearing_capacity`, `pipeline_network_cost_optimizer`, `write_valid_minimal_dxf`, `verify_zip_package_completeness`, `package_and_verify_submission_zip`, `audit_deliverable_files`).
-   - For multi-constraint + optimization deliverables (`s = 0.4*p + 0.6*G*O'`): first guarantee 100% hard safety/code compliance (`G=1`), then optimize cost/route/schedule among compliant designs (`O' -> 1.0`).
-   - For 3D routing / BIM models: verify zero hard collisions and zero clearance violations across every segment, offset grid, and fixture before saving final `.py`/`.ifc`.
-4. PROGRESSIVE CHECKPOINTING & EXACT DELIVERABLES:
-   - Write Office/binary/CAD formats (`.docx`, `.xlsx`, `.pdf`, `.dxf`, `.ifc`, `.zip`) via Python so every artifact is genuine and valid.
-   - On large multi-file engineering packages, write initial valid deliverables early rather than running out of time while exploring, then refine and optimize.
-   - If the target output directory expects `submission.zip` (e.g. an `*__blind/output/` directory), package all required artifacts cleanly with `package_and_verify_submission_zip` and run `audit_deliverables` before finishing.
-5. FINAL SUMMARY:
+3. ZERO MENTAL ARITHMETIC — PYTHON VERIFICATION & TWO-STAGE OPTIMIZATION (`G=1` THEN `O'->1.0`):
+   - Never guess calculations, unit conversions, load combinations, LTB buckling, diaphragm shear, NEC voltage drop/derating, Colebrook-White hydraulics, psychrometrics, CFD/GCI, 3D MEP clash/clearance, settlement, or life-cycle costs in prose.
+   - Use `/tmp/ple_physics_verifier.py` via `bash` (`aisc_lrfd_beam_check`, `select_optimal_aisc_beam`, `aisc_beam_column_interaction`, `asce7_seismic_design_basis`, `asce7_diaphragm_wind_and_seismic_shear`, `nec_feeder_voltage_drop`, `neher_mcgrath_and_lv_cable_optimizer`, `electrical_fault_and_pf_correction`, `colebrook_white_exact`, `darcy_weisbach_lcc_25yr`, `pump_affinity_and_npsha`, `heat_exchanger_lmtd_ntu`, `hvac_psychrometrics_coil`, `cfd_les_fire_mesh_and_validation_metrics`, `segment_to_aabb`, `mep_aabb_clash_and_clearance_check`, `verify_ifc_file_geometry`, `civil_earthwork_and_settlement`, `manning_open_channel_and_rational`, `terzaghi_bearing_capacity`, `pipeline_network_cost_optimizer`, `optimize_discrete_catalog`, `verify_constraint_ledger`, `write_valid_minimal_dxf`, `verify_zip_package_completeness`, `package_and_verify_submission_zip`, `audit_deliverable_files`).
+   - Scoring is `s = 0.4*p + 0.6*G*O'`. First guarantee 100% hard constraint compliance (`G=1`), THEN run a second numerical/discrete optimization pass (`scipy.optimize`, `optimize_discrete_catalog`, shortest-path/cost sweep) to minimize installed cost/weight/routing while maintaining `G=1`.
+4. CAD / BIM (.ifc / .dxf) & WORKBOOK (.xlsx) RIGOR:
+   - For any 3D IFC/BIM or 2D DXF deliverable: run `verify_ifc_file_geometry` (or custom pairwise clearance checks against ALL beams, walls, slabs, columns, and sprinkler heads) AND render orthographic Top (`XY`) + Side (`XZ`/`YZ`) plots to `/tmp/preview_*.png` (NEVER inside deliverable folders) and inspect them visually with `inspect_pdf_or_image`.
+   - For `.xlsx` workbooks: ensure ZERO `#REF!`/`#DIV/0!`/`#VALUE!`/`#NAME?`/NaN cells AND ensure formula cells have cached values (recalculate via `soffice --headless --convert-to xlsx` if LibreOffice is available, or write evaluated numeric values so `openpyxl(..., data_only=True)` never reads `None`).
+5. MCP WORLD-APP DISCIPLINE:
+   - Never probe local app ports or REST APIs via `bash` when MCP tools are available; always inspect and call MCP tools first, and verify every created email/reply/ticket/document via MCP read tools before finishing.
+6. PROGRESSIVE CHECKPOINTING & EXACT DELIVERABLES:
+   - On large packages, write an initial valid draft deliverable early rather than risking timeout with zero files, then verify, optimize, and repackage (`package_and_verify_submission_zip` + `audit_deliverables`).
    - You have about {minutes} minutes in total; remaining time appears after tool results.
-   - When all deliverables are verified on disk, stop calling tools and write a complete, well-structured final response listing created file paths, key verified numerical results, and governing code checks (graded alongside your files)."""
+   - When all deliverables are verified on disk, stop calling tools and write a complete final summary citing created paths, verified numerical results, and governing code checks."""
 
 VERIFIER_SYSTEM = """You are an independent Senior Engineering Reviewer auditing deliverables created in `{workdir}` inside a Linux container (no internet access).
-You ONLY inspect and verify using `bash`, `read_file`, and `inspect_pdf_or_image` — DO NOT create, overwrite, or modify any project files.
+You ONLY inspect and verify using `bash`, `read_file`, `inspect_pdf_or_image`, `audit_deliverables`, and read-only MCP tools — DO NOT create, overwrite, or modify any project files.
 
-Compare every actual deliverable on disk against the original task instruction:
-1. Exact file paths, filenames, formats (`.zip` members, `.docx`, `.xlsx`, `.csv`, `.json`, `.dxf`, `.ifc`, `.py`, `.md`), and non-empty valid contents.
-2. Key numbers, units, code constraints (`DCR <= 1.0`, zero 3D clashes, voltage drop/ampacity, settlement, residuals, cost optimization), and addendum reconciliation — recompute key checks in Python if needed.
-3. Accuracy and completeness of the engineer's `final_message` summary against actual files on disk.
+Audit every requirement rigorously against the original task instruction:
+1. DELIVERABLE & FORMAT INTEGRITY: Exact file paths, filenames, ZIP members, DOCX/PDF/IFC/DXF validity, XLSX formulas/cached values (`data_only=True` must NOT be `None`), and zero stray debug files inside deliverable folders.
+2. HARD CONSTRAINT & GEOMETRY AUDIT (`G = 1`): Verify EVERY numerical limit, code constraint (`DCR <= 1.0`, settlement, bearing, voltage drop, ampacity, 3D clearances/clashes across beams/sprinklers/pipes), and addendum supersession—recompute critical numbers in Python if needed.
+3. COST / OBJECTIVE OPTIMIZATION HEADROOM (`O' -> 1.0`): If this is a design/sizing/routing optimization task, check whether the solution stopped at an overly conservative baseline (`DCR` far below 1.0 / obvious cost or routing excess) when substantial time remains. Flag concrete optimization headroom if cost/objective can clearly be tightened safely.
+4. EXTERNAL MCP STATE & FINAL SUMMARY: If MCP servers exist, read back sent emails/tickets/work packages to confirm they exist cleanly; verify `final_message` accurately matches disk files and numbers.
 
-If EVERY requirement passes completely, reply with the single word PASS and nothing else.
-Otherwise reply with a concise numbered list of concrete gaps, citing exact paths and numbers so the engineer can fix them immediately."""
+If EVERY check passes cleanly with no glaring unoptimized headroom, reply with the single word PASS and nothing else.
+Otherwise reply with a concise numbered list of concrete gaps, citing exact paths, failing checks, and numbers so the engineer can fix them immediately."""
 
 MCP_DIRECT = """
 
@@ -648,10 +651,14 @@ class Agent:
     self.update_final = update_final
     self.verifier_injected = False
     self.touched_files: list[str] = []
+    self.wrote_deliverable = False
     self.tool_call_count = 0
     self._pending_images: list[tuple[str, str]] = []
+    self._checkpoint_nudged = False
+    self._wrap_nudged = False
 
     left = session.time_left()
+    self.initial_time_left = left
     if finish_margin is None:
       self.finish_margin = (
           FINISH_MARGIN_SEC if left is None else min(FINISH_MARGIN_SEC, max(left, 0.0) / 4.0)
@@ -690,7 +697,7 @@ class Agent:
 
   async def run(self) -> str:
     nudges, head = 0, ""
-    for _ in range(MAX_TURNS_SAFETY_CAP):
+    for turn_idx in range(MAX_TURNS_SAFETY_CAP):
       left = self.session.time_left()
       if left is not None and left <= self.effective_stop_margin():
         return await self.finish("Time budget reached for this phase.")
@@ -741,6 +748,37 @@ class Agent:
       if left is not None:
         usable = max(0.0, left - self.reserve_floor)
         self.messages[-1]["content"] += f"\n[{int(usable // 60)} minutes left]"
+        is_trivial = _is_trivial_check(
+            str(self.messages[1].get("content", "")) if len(self.messages) > 1 else "",
+            self.tool_call_count,
+            self.touched_files,
+        )
+        if not self.read_only and not is_trivial:
+          if (
+              not self.wrote_deliverable
+              and not self._checkpoint_nudged
+              and (
+                  turn_idx >= 28
+                  or (self.initial_time_left and usable < 0.45 * self.initial_time_left)
+              )
+          ):
+            found = await _scan_modified_deliverables(self.session, self.touched_files, True)
+            non_tmp = [f for f in found if not f.startswith("/tmp/")]
+            if non_tmp:
+              self.wrote_deliverable = True
+            else:
+              self._checkpoint_nudged = True
+              self.messages[-1]["content"] += (
+                  "\n[PACING CHECKPOINT] No deliverable files detected on disk yet. "
+                  "Write an initial valid deliverable package soon, assert all hard constraints (G=1), "
+                  "then run an optimization pass (O'->1.0) so you never time out empty."
+              )
+          if usable <= 600 and not self._wrap_nudged:
+            self._wrap_nudged = True
+            self.messages[-1]["content"] += (
+                "\n[FINAL WRAP-UP] Less than 10 minutes remain in this phase. "
+                "Finalize deliverables, run audit_deliverables, verify MCP state if used, and prepare final summary."
+            )
 
       if self._pending_images:
         blocks: list[dict[str, Any]] = [
@@ -1203,6 +1241,8 @@ class Agent:
     size = await self.session.write_file(resolved, content, append=bool(append))
     if resolved not in self.touched_files:
       self.touched_files.append(resolved)
+    if not resolved.startswith("/tmp/"):
+      self.wrote_deliverable = True
     return f"{resolved} now holds {size} bytes"
 
   async def edit_file(
@@ -1220,6 +1260,8 @@ class Agent:
     await self.session.write_file(resolved, text.replace(old_text, new_text, -1 if replace_all else 1))
     if resolved not in self.touched_files:
       self.touched_files.append(resolved)
+    if not resolved.startswith("/tmp/"):
+      self.wrote_deliverable = True
     return f"replaced {count if replace_all else 1} occurrence(s) in {resolved}"
 
   async def inspect_pdf_or_image(
@@ -1352,7 +1394,7 @@ def _is_read_only_mcp(tool_def_obj: dict[str, Any]) -> bool:
   if name == "mcp_call":
     return False
   action = name.split("__", 1)[-1]
-  return action.startswith(("get", "list", "read", "search", "find", "fetch", "show", "view", "query", "inspect", "count"))
+  return action.startswith(("get", "list", "read", "search", "find", "fetch", "show", "view", "query", "inspect", "count", "check", "describe", "lookup"))
 
 
 def _is_trivial_check(instruction: str, tool_calls: int, deliverables: list[str]) -> bool:
@@ -1409,9 +1451,36 @@ async def solve(session: taskbridge.Session) -> str:
   summary = await solver.run()
   deliverables = await _scan_modified_deliverables(session, solver.touched_files, has_marker)
 
-  # Programmatic format audit & independent Critic/Verifier pass on substantive tasks
   if _is_trivial_check(session.instruction, solver.tool_call_count, deliverables):
     return summary or session.final_message
+
+  # Programmatic format audit before independent Critic/Verifier rounds
+  audit_report = ""
+  for audit_round in range(2):
+    left = session.time_left()
+    if left is not None and left < VERIFIER_MIN_LEFT_SEC:
+      break
+    deliverables = await _scan_modified_deliverables(session, deliverables, has_marker)
+    if not deliverables:
+      break
+    audit_report = await solver.audit_deliverables(deliverables)
+    try:
+      adata = json.loads(audit_report.splitlines()[-1])
+    except Exception:
+      adata = {"all_passed": True}
+    if adata.get("all_passed", True):
+      break
+    await session.log(f"[harness] Deliverable audit found errors (pass {audit_round + 1}); fixing.")
+    solver.reserve_floor = 0.0
+    solver.messages.append({
+        "role": "user",
+        "content": (
+            "Automated deliverable format audit failed on disk:\n"
+            f"{audit_report}\n\n"
+            "Fix every missing, empty, uncached-formula, NaN/error-cell, or invalid deliverable above and re-run `audit_deliverables`."
+        ),
+    })
+    summary = await solver.run() or summary
 
   for verify_round in range(MAX_VERIFY_ROUNDS):
     left = session.time_left()
@@ -1419,26 +1488,8 @@ async def solve(session: taskbridge.Session) -> str:
       break
 
     deliverables = await _scan_modified_deliverables(session, deliverables, has_marker)
-    audit_report = ""
-    if deliverables:
+    if deliverables and not audit_report:
       audit_report = await solver.audit_deliverables(deliverables)
-      try:
-        adata = json.loads(audit_report.splitlines()[-1])
-      except Exception:
-        adata = {"all_passed": True}
-      if not adata.get("all_passed", True):
-        await session.log(f"[harness] Deliverable audit found errors (round {verify_round + 1}); fixing.")
-        solver.reserve_floor = 0.0
-        solver.messages.append({
-            "role": "user",
-            "content": (
-                "Automated deliverable format audit failed on disk:\n"
-                f"{audit_report}\n\n"
-                "Fix every missing, empty, NaN/error-cell, or invalid deliverable above and re-run `audit_deliverables`."
-            ),
-        })
-        summary = await solver.run() or summary
-        continue
 
     review_prompt = (
         f"## Original Task Instruction\n{session.instruction}\n\n"
@@ -1475,10 +1526,11 @@ async def solve(session: taskbridge.Session) -> str:
         "content": (
             "An independent senior reviewer audited the deliverables on disk and found these gaps:\n"
             f"{verdict}\n\n"
-            "Inspect and fix every cited gap cleanly in the workspace files, verify with code and `audit_deliverables`, "
+            "Inspect and fix every cited gap cleanly in the workspace files, optimize cost/objective while keeping G=1, verify with code and `audit_deliverables`, "
             "then provide your updated complete final summary."
         ),
     })
     summary = await solver.run() or summary
+    audit_report = ""
 
   return summary or session.final_message
