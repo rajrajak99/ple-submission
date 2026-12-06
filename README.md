@@ -9,10 +9,10 @@ An engineering agent harness for **Physical-Engineering's Last Exam (PLE)** buil
 - **`harness.py`**:
   - Streamed Chat Completions (and automatic Responses API fallback) preserving signed Claude `thinking_blocks` and provider extra fields across multi-step tool loops.
   - Explicit Claude prompt cache breakpoints (`cache_control: {"type": "ephemeral"}`), parameter auto-remedy, deadline-aware exponential backoff retries, and automatic context-window compaction.
-  - Full multi-server MCP discovery (`<server>__<tool>` direct binding for small catalogs, `mcp_find` / `mcp_call` search for large catalogs).
-  - Multimodal PDF & image inspection (`inspect_pdf_or_image`) combining `pdfplumber` text/table extraction with high-DPI `pypdfium2` PNG crops attached directly to model vision.
-  - Pre-completion deliverable format auditing (`audit_deliverables`) plus a fresh-context, read-only Senior Reviewer (`VERIFIER`) loop to verify file paths, hard safety constraints, and numerical consistency on substantive tasks.
-- **`ple_physics_verifier.py`**: Standalone engineering computation, 3D AABB collision/clearance verification, Dijkstra network routing optimizer, CAD/DXF writer, `.zip` packager, and multi-format deliverable audit module injected into `/tmp/ple_physics_verifier.py` inside task containers.
+  - Full multi-server MCP discovery (`<server>__<tool>` direct binding for small catalogs, `mcp_find` / `mcp_call` search for large catalogs) and read-back state verification.
+  - Cached multimodal PDF & image inspection (`inspect_pdf_or_image`) combining in-memory PDF caching, multi-page `pdfplumber` text/table extraction, and multi-page high-DPI `pypdfium2` PNG vision rendering.
+  - Early deliverable checkpointing, two-stage `G=1` + `O'->1.0` constraint/optimization guidance, post-critic deliverable format auditing (`audit_deliverables`), and a fresh-context, read-only Senior Reviewer (`VERIFIER`) loop.
+- **`ple_physics_verifier.py`**: Standalone engineering computation, `verify_constraint_ledger`, `optimize_discrete_catalog`, `verify_ifc_file_geometry` (3D AABB clash/hierarchy check), CAD/DXF writer, clean `.zip` packager, and recursive ZIP + cached-XLSX-formula deliverable audit module injected into `/tmp/ple_physics_verifier.py`.
 
 ## Verification
 
