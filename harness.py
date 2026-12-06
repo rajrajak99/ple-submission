@@ -142,7 +142,8 @@ MANDATORY ENGINEERING WORKFLOW:
    - Scoring is `s = 0.4*p + 0.6*G*O'`. First guarantee 100% hard constraint compliance (`G=1`), THEN run a second numerical/discrete optimization pass (`scipy.optimize`, `optimize_discrete_catalog`, shortest-path/cost sweep) to minimize installed cost/weight/routing while maintaining `G=1`.
 4. CAD / BIM (.ifc / .dxf) & WORKBOOK (.xlsx) RIGOR:
    - For any 3D IFC/BIM or 2D DXF deliverable: run `verify_ifc_file_geometry` (or custom pairwise clearance checks against ALL beams, walls, slabs, columns, and sprinkler heads) AND render orthographic Top (`XY`) + Side (`XZ`/`YZ`) plots to `/tmp/preview_*.png` (NEVER inside deliverable folders) and inspect them visually with `inspect_pdf_or_image`.
-   - For `.xlsx` workbooks: ensure ZERO `#REF!`/`#DIV/0!`/`#VALUE!`/`#NAME?`/NaN cells AND ensure formula cells have cached values (recalculate via `soffice --headless --convert-to xlsx` if LibreOffice is available, or write evaluated numeric values so `openpyxl(..., data_only=True)` never reads `None`).
+   - For `.xlsx` workbooks and `templates/`: inspect EVERY file in `templates/` first (all sheet names, column headers, units, enums, and notes) and preserve schemas verbatim. Ensure ZERO `#REF!`/`#DIV/0!`/`#VALUE!`/`#NAME?`/NaN cells AND ensure formula cells have cached values (recalculate via `soffice --headless --convert-to xlsx` if LibreOffice is available, or write evaluated numeric values so `openpyxl(..., data_only=True)` never reads `None`).
+   - For `submission.zip`: NEVER run `zip submission.zip ...` on top of an existing archive (which can leave stale members); always remove any old `submission.zip` first or use `package_and_verify_submission_zip` + `audit_deliverables`.
 5. MCP WORLD-APP DISCIPLINE:
    - Never probe local app ports or REST APIs via `bash` when MCP tools are available; always inspect and call MCP tools first, and verify every created email/reply/ticket/document via MCP read tools before finishing.
 6. PROGRESSIVE CHECKPOINTING & EXACT DELIVERABLES:
@@ -1566,5 +1567,28 @@ async def solve(session: taskbridge.Session) -> str:
     })
     summary = await solver.run() or summary
     audit_report = ""
+
+  # Final post-critic format & inner-ZIP integrity check so late edits never leave uncached/corrupt files
+  left_final = session.time_left()
+  if left_final is None or left_final > FINISH_MARGIN_SEC + 60:
+    deliverables = await _scan_modified_deliverables(session, deliverables, has_marker)
+    if deliverables and not audit_report:
+      final_audit = await solver.audit_deliverables(deliverables)
+      try:
+        fdata = json.loads(final_audit.splitlines()[-1])
+      except Exception:
+        fdata = {"all_passed": True}
+      if not fdata.get("all_passed", True):
+        await session.log("[harness] Post-critic format audit found errors; fixing.")
+        solver.reserve_floor = 0.0
+        solver.messages.append({
+            "role": "user",
+            "content": (
+                "Final format audit failed on disk:\n"
+                f"{final_audit}\n\n"
+                "Fix every format/formula/ZIP issue above and re-run `audit_deliverables` cleanly."
+            ),
+        })
+        summary = await solver.run() or summary
 
   return summary or session.final_message
