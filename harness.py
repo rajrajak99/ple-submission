@@ -239,6 +239,11 @@ CORE_TOOLS = [
             "items": {"type": "number"},
             "description": "Optional [x0, y0, x1, y1] normalized crop coordinates in [0.0, 1.0].",
         },
+        pages={
+            "type": "array",
+            "items": {"type": "integer"},
+            "description": "Optional list of up to 4 1-indexed PDF pages to render in one call.",
+        },
         dpi={"type": "integer", "description": "Render resolution in DPI (default 200, max 300)."},
     ),
     tool_def(
@@ -654,6 +659,7 @@ class Agent:
     self.wrote_deliverable = False
     self.tool_call_count = 0
     self._pending_images: list[tuple[str, str]] = []
+    self._pdf_cache: dict[str, bytes] = {}
     self._checkpoint_nudged = False
     self._wrap_nudged = False
 
@@ -1269,12 +1275,18 @@ class Agent:
       path: str,
       page_number: int = 1,
       crop_box: Optional[list[float]] = None,
+      pages: Optional[list[int]] = None,
       dpi: int = 200,
   ) -> str:
-    """Renders PDF pages/crops or images inside the serve container and attaches PNGs to vision."""
+    """Renders PDF pages/crops (or images) with in-memory PDF caching and multi-page text extraction."""
     resolved = self.path(path)
-    raw = await self._read_file_bytes(resolved)
     ext = posixpath.splitext(resolved)[1].lower()
+    if ext == ".pdf" and resolved in self._pdf_cache:
+      raw = self._pdf_cache[resolved]
+    else:
+      raw = await self._read_file_bytes(resolved)
+      if ext == ".pdf":
+        self._pdf_cache[resolved] = raw
     out: dict[str, Any] = {"path": resolved, "size_bytes": len(raw)}
 
     if ext in (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tif", ".tiff"):
@@ -1299,7 +1311,8 @@ class Agent:
       return json.dumps(out)
 
     # PDF handling inside /opt/harness/venv
-    pno = max(0, int(page_number) - 1)
+    req_pages = [max(1, int(p)) for p in (pages or [page_number])][:4]
+    pno = req_pages[0] - 1
     cbox = (
         [max(0.0, min(1.0, float(v))) for v in crop_box]
         if crop_box and len(crop_box) == 4
@@ -1319,6 +1332,20 @@ class Agent:
           out["tables"] = (sub.extract_tables() or [])[:12]
         else:
           out["error"] = f"Page {pno + 1} out of range (total {len(pdf.pages)})"
+        # Include compact full-document text index on default single-page view to avoid extra turns per page
+        if not pages and cbox == [0.0, 0.0, 1.0, 1.0] and len(pdf.pages) > 1:
+          other_pages = []
+          rem = 12000
+          for idx, opg in enumerate(pdf.pages):
+            if idx == pno or rem <= 0:
+              continue
+            txt = (opg.extract_text() or "").strip()
+            if txt:
+              snippet = f"[Page {idx + 1}] {txt[:min(rem, 3000)]}"
+              other_pages.append(snippet)
+              rem -= len(snippet)
+          if other_pages:
+            out["other_pages_text"] = "\n".join(other_pages)
     except Exception as exc:
       out["pdfplumber_note"] = str(exc)
 
@@ -1327,8 +1354,12 @@ class Agent:
 
       doc = pdfium.PdfDocument(raw)
       out["num_pages"] = len(doc)
-      if 0 <= pno < len(doc):
-        page = doc[pno]
+      rendered_info = []
+      for rp in req_pages:
+        idx = rp - 1
+        if not (0 <= idx < len(doc)):
+          continue
+        page = doc[idx]
         pil_img = page.render(scale=render_dpi / 72.0).to_pil()
         w, h = pil_img.size
         cropped = pil_img.crop((
@@ -1342,8 +1373,11 @@ class Agent:
         buf = io.BytesIO()
         cropped.save(buf, format="PNG")
         b64 = base64.b64encode(buf.getvalue()).decode("ascii")
-        self._pending_images.append((f"{resolved}#p{pno + 1}", b64))
-        out["rendered_size_px"] = list(cropped.size)
+        self._pending_images.append((f"{resolved}#p{rp}", b64))
+        rendered_info.append({"page": rp, "size_px": list(cropped.size)})
+      if rendered_info:
+        out["rendered_pages"] = rendered_info
+        out["rendered_size_px"] = rendered_info[0]["size_px"]
         out["vision_attached"] = True
     except Exception as exc:
       out["render_note"] = str(exc)
