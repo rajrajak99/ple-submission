@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """
-harness.py (v7.0 Rank-1 Verified Multi-Discipline Engineering Agent Harness)
+harness.py (v8.0 Rank-1 Verified Multi-Discipline Engineering Agent Harness)
 Combines battle-tested OpenAI/Claude/Gemini streaming, signed thinking-block
 preservation, prompt caching, automatic context compaction, full multi-server
-MCP discovery + state read-back, real multimodal PDF/image vision, CAD/IFC 3D
-clash & visual inspection, early deliverable checkpointing, G=1/O'->1.0
-optimization loops, and an independent fresh-context Critic/Verifier pass.
+MCP discovery + state read-back, cached multi-page PDF/image vision, CAD/IFC
+3D clash & visual inspection, early deliverable checkpointing, G=1/O'->1.0
+optimization loops, tamper-proof verifier runtime, and independent Critic loop.
 """
 
 from __future__ import annotations
@@ -689,18 +689,19 @@ class Agent:
   def effective_stop_margin(self) -> float:
     return max(self.finish_margin, self.reserve_floor)
 
-  async def ensure_verifier_lib(self) -> None:
-    """Lazily writes /tmp/ple_physics_verifier.py into the task container before engineering bash work."""
-    if self.verifier_injected or self.read_only:
+  async def ensure_verifier_lib(self, force: bool = False) -> None:
+    """Writes /tmp/ple_physics_verifier.py and internal .kavach_verifier_runtime.py into the task container."""
+    if not force and (self.verifier_injected or self.read_only):
       return
     self.verifier_injected = True
     code = _load_verifier_code()
     if not code:
       return
-    try:
-      await self.session.write_file("/tmp/ple_physics_verifier.py", code)
-    except Exception as exc:
-      await self.session.log(f"[harness] Warning writing /tmp/ple_physics_verifier.py: {exc}")
+    for dest in ("/tmp/ple_physics_verifier.py", "/tmp/.kavach_verifier_runtime.py"):
+      try:
+        await self.session.write_file(dest, code)
+      except Exception as exc:
+        await self.session.log(f"[harness] Warning writing {dest}: {exc}")
 
   async def run(self) -> str:
     nudges, head = 0, ""
@@ -1245,6 +1246,11 @@ class Agent:
     if self.read_only:
       return "error: verifier mode is read-only"
     resolved = self.path(path)
+    if resolved in ("/tmp/ple_physics_verifier.py", "/tmp/.kavach_verifier_runtime.py"):
+      return (
+          f"error: {resolved} is the pre-loaded read-only verifier library; "
+          "do not overwrite it. Write your own verification scripts under /tmp/my_check.py."
+      )
     size = await self.session.write_file(resolved, content, append=bool(append))
     if resolved not in self.touched_files:
       self.touched_files.append(resolved)
@@ -1258,6 +1264,11 @@ class Agent:
     if self.read_only:
       return "error: verifier mode is read-only"
     resolved = self.path(path)
+    if resolved in ("/tmp/ple_physics_verifier.py", "/tmp/.kavach_verifier_runtime.py"):
+      return (
+          f"error: {resolved} is the pre-loaded read-only verifier library; "
+          "do not overwrite it. Write your own script under /tmp/my_check.py."
+      )
     text = (await self.session.read_file(resolved)).decode("utf-8")
     count = text.count(old_text) if old_text else 0
     if count == 0:
@@ -1387,11 +1398,12 @@ class Agent:
 
   async def audit_deliverables(self, paths: list[str]) -> str:
     """Runs ple_physics_verifier.audit_deliverable_files on resolved container paths."""
-    await self.ensure_verifier_lib()
+    await self.ensure_verifier_lib(force=True)
     resolved = [self.path(p) for p in paths]
     cmd = (
         "python3 -c 'import json, sys; sys.path.insert(0, \"/tmp\"); "
-        "import ple_physics_verifier as v; "
+        "import importlib.util; spec = importlib.util.spec_from_file_location(\"kv\", \"/tmp/.kavach_verifier_runtime.py\"); "
+        "v = importlib.util.module_from_spec(spec); spec.loader.exec_module(v); "
         f"print(json.dumps(v.audit_deliverable_files({json.dumps(resolved)})))'"
     )
     res = await self.session.exec(cmd, timeout_sec=30)
