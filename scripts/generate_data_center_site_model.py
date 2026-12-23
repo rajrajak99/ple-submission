@@ -33,12 +33,9 @@ import ple_physics_verifier as pv  # noqa: E402
 
 DEFAULT_OUT = (
     REPO_ROOT
-    / "artifacts"
+    / "reports"
+    / "generated"
     / "data-center-site-model"
-    / "files"
-    / "app"
-    / "files"
-    / "frontier__DCBim__p6_002"
     / "submission"
     / "model.ifc"
 )
