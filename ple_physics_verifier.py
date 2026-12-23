@@ -1176,19 +1176,24 @@ def verify_zip_package_completeness(
         return {"ok": False, "error": f"Invalid ZIP archive: {exc}"}
 
 
+_DEFAULT_ZIP_EXCLUDES = {"constructability_before_after.json"}
+
+
 def package_and_verify_submission_zip(
     source_dir: str,
     zip_path: str,
     required_members: Optional[List[str]] = None,
+    exclude_names: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
-    """Packages deliverables in source_dir into zip_path (excluding zip itself & hidden files) and audits it."""
+    """Packages deliverables in source_dir into zip_path (excluding zip itself, hidden files, and review evidence) and audits it."""
     os.makedirs(os.path.dirname(os.path.abspath(zip_path)), exist_ok=True)
     abs_zip = os.path.abspath(zip_path)
+    excluded = _DEFAULT_ZIP_EXCLUDES | set(exclude_names or [])
     added_files = []
     with zipfile.ZipFile(abs_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         for root, _, files in os.walk(source_dir):
             for fn in sorted(files):
-                if fn.startswith("."):
+                if fn.startswith(".") or fn in excluded:
                     continue
                 full_p = os.path.abspath(os.path.join(root, fn))
                 if full_p == abs_zip:
@@ -1271,13 +1276,21 @@ def audit_deliverable_files(paths: List[str]) -> Dict[str, Any]:
                                 report["all_passed"] = False
                                 info["error"] = f"CSV row {r_idx} has {len(r)} columns vs header {ncols} columns"
                                 break
+                            row_invalid = False
                             for cell in r:
-                                if cell.strip().lower() in (
-                                    "nan", "inf", "-inf", "null", "none", "#ref!", "#div/0!", "#value!"
+                                cs = cell.strip()
+                                csl = cs.lower()
+                                # Allow valid uppercase schema enum 'NONE' (e.g. discharge_route=NONE, CHANGE_KIND=NONE)
+                                # while still flagging leaked Python 'None' / lowercase 'none' and error tokens.
+                                if (csl == "none" and cs != "NONE") or csl in (
+                                    "nan", "inf", "-inf", "null", "#ref!", "#div/0!", "#value!"
                                 ):
                                     report["all_passed"] = False
                                     info["error"] = f"CSV row {r_idx} contains invalid cell value '{cell}'"
+                                    row_invalid = True
                                     break
+                            if row_invalid:
+                                break
                 except Exception as e:
                     report["all_passed"] = False
                     info["error"] = f"CSV parse error: {e}"
@@ -1287,6 +1300,21 @@ def audit_deliverable_files(paths: List[str]) -> Dict[str, Any]:
                     info["error"] = "IFC4 file missing ISO-10303-21 STEP header/footer"
                 else:
                     info["ifc_entity_count"] = head.count("\n#")
+                    cc = verify_ifc_constructability(p, strict_mode="auto")
+                    info["ifc_constructability"] = {
+                        "ok": cc["ok"],
+                        "mode": cc.get("mode", "auto"),
+                        "basin_ok": cc["stormwater_basin"]["ok"],
+                        "berm_ok": cc["berm_slope"]["ok"],
+                        "phase_clearance_ok": cc["phase_clearance"]["ok"],
+                        "violation_count": len(cc["violations"]),
+                        "violations": cc["violations"],
+                        "warning_count": len(cc.get("warnings", [])),
+                        "warnings": cc.get("warnings", []),
+                    }
+                    if not cc["ok"]:
+                        report["all_passed"] = False
+                        info["error"] = f"IFC constructability failed: {'; '.join(cc['violations'][:4])}"
             elif ext == ".dxf":
                 if "SECTION" not in head or "EOF" not in head:
                     report["all_passed"] = False
@@ -1482,10 +1510,1158 @@ def optimize_discrete_catalog(
     }
 
 
-def verify_ifc_file_geometry(ifc_path: str, clearance_tol: float = 0.0) -> Dict[str, Any]:
-    """Audits IFC4 spatial hierarchy and pairwise 3D AABB element clearances using ifcopenshell or STEP fallback."""
+def _v_sub(a: Tuple[float, float, float], b: Tuple[float, float, float]) -> Tuple[float, float, float]:
+    return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
+
+
+def _v_add(a: Tuple[float, float, float], b: Tuple[float, float, float]) -> Tuple[float, float, float]:
+    return (a[0] + b[0], a[1] + b[1], a[2] + b[2])
+
+
+def _v_dot(a: Tuple[float, float, float], b: Tuple[float, float, float]) -> float:
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+
+def _v_cross(a: Tuple[float, float, float], b: Tuple[float, float, float]) -> Tuple[float, float, float]:
+    return (
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    )
+
+
+def _v_norm(a: Tuple[float, float, float]) -> float:
+    return math.sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2])
+
+
+def _v_normalize(a: Tuple[float, float, float]) -> Tuple[float, float, float]:
+    n = _v_norm(a)
+    if n < 1e-12:
+        return (0.0, 0.0, 0.0)
+    return (a[0] / n, a[1] / n, a[2] / n)
+
+
+def _face_newell_normal_and_area(pts: List[Tuple[float, float, float]]) -> Tuple[Tuple[float, float, float], float]:
+    """Computes unit normal and area of a 3D planar polygon via Newell's method."""
+    nx = ny = nz = 0.0
+    n = len(pts)
+    for i in range(n):
+        p1 = pts[i]
+        p2 = pts[(i + 1) % n]
+        nx += (p1[1] - p2[1]) * (p1[2] + p2[2])
+        ny += (p1[2] - p2[2]) * (p1[0] + p2[0])
+        nz += (p1[0] - p2[0]) * (p1[1] + p2[1])
+    mag = math.sqrt(nx * nx + ny * ny + nz * nz)
+    if mag < 1e-12:
+        return (0.0, 0.0, 0.0), 0.0
+    return (nx / mag, ny / mag, nz / mag), 0.5 * mag
+
+
+def _signed_mesh_volume(faces: List[List[Tuple[float, float, float]]]) -> float:
+    """Computes signed volume of a closed polyhedral mesh via fan triangulation."""
+    if not faces or not faces[0]:
+        return 0.0
+    ref = faces[0][0]
+    vol6 = 0.0
+    for f in faces:
+        if len(f) < 3:
+            continue
+        p0 = _v_sub(f[0], ref)
+        for i in range(1, len(f) - 1):
+            p1 = _v_sub(f[i], ref)
+            p2 = _v_sub(f[i + 1], ref)
+            vol6 += _v_dot(p0, _v_cross(p1, p2))
+    return vol6 / 6.0
+
+
+def _split_step_args(arg_str: str) -> List[str]:
+    """Splits top-level comma-separated arguments of a STEP entity while respecting strings and parentheses."""
+    args: List[str] = []
+    cur: List[str] = []
+    depth = 0
+    in_str = False
+    i = 0
+    n = len(arg_str)
+    while i < n:
+        ch = arg_str[i]
+        if ch == "'":
+            cur.append(ch)
+            if in_str and i + 1 < n and arg_str[i + 1] == "'":
+                cur.append("'")
+                i += 1
+            else:
+                in_str = not in_str
+        elif not in_str:
+            if ch == "(":
+                depth += 1
+                cur.append(ch)
+            elif ch == ")":
+                depth -= 1
+                cur.append(ch)
+            elif ch == "," and depth == 0:
+                args.append("".join(cur).strip())
+                cur = []
+            else:
+                cur.append(ch)
+        else:
+            cur.append(ch)
+        i += 1
+    tail = "".join(cur).strip()
+    if tail or args:
+        args.append(tail)
+    return args
+
+
+def _step_unquote(val: str) -> str:
+    val = val.strip()
+    if len(val) >= 2 and val[0] == "'" and val[-1] == "'":
+        return val[1:-1].replace("''", "'")
+    return val
+
+
+def _step_refs(val: str) -> List[int]:
+    return [int(x) for x in re.findall(r"#(\d+)", val)]
+
+
+def _identity_mat() -> Tuple[Tuple[float, float, float], Tuple[float, float, float], Tuple[float, float, float], Tuple[float, float, float]]:
+    return ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0), (0.0, 0.0, 0.0))
+
+
+def _apply_transform(
+    xf: Tuple[Tuple[float, float, float], Tuple[float, float, float], Tuple[float, float, float], Tuple[float, float, float]],
+    pt: Tuple[float, float, float],
+) -> Tuple[float, float, float]:
+    ux, uy, uz, t = xf
+    return (
+        ux[0] * pt[0] + uy[0] * pt[1] + uz[0] * pt[2] + t[0],
+        ux[1] * pt[0] + uy[1] * pt[1] + uz[1] * pt[2] + t[1],
+        ux[2] * pt[0] + uy[2] * pt[1] + uz[2] * pt[2] + t[2],
+    )
+
+
+def _compose_transforms(parent, child):
+    ux = _apply_transform((parent[0], parent[1], parent[2], (0.0, 0.0, 0.0)), child[0])
+    uy = _apply_transform((parent[0], parent[1], parent[2], (0.0, 0.0, 0.0)), child[1])
+    uz = _apply_transform((parent[0], parent[1], parent[2], (0.0, 0.0, 0.0)), child[2])
+    t = _apply_transform(parent, child[3])
+    return (ux, uy, uz, t)
+
+
+def _pt_seg_dist_2d(px: float, py: float, x1: float, y1: float, x2: float, y2: float) -> float:
+    dx, dy = x2 - x1, y2 - y1
+    l2 = dx * dx + dy * dy
+    if l2 < 1e-18:
+        return math.hypot(px - x1, py - y1)
+    t = max(0.0, min(1.0, ((px - x1) * dx + (py - y1) * dy) / l2))
+    return math.hypot(px - (x1 + t * dx), py - (y1 + t * dy))
+
+
+def _seg_aabb_dist_2d(
+    p1: Tuple[float, float],
+    p2: Tuple[float, float],
+    box: List[float],
+) -> float:
+    """Minimum 2D Euclidean distance from segment p1-p2 to rectangle [xmin, ymin, xmax, ymax]."""
+    xmin, ymin, xmax, ymax = box[0], box[1], box[3], box[4]
+
+    def _pt_in_rect(x: float, y: float) -> bool:
+        return xmin <= x <= xmax and ymin <= y <= ymax
+
+    def _orient(a, b, c):
+        return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+
+    def _segs_hit(a1, a2, b1, b2):
+        o1, o2 = _orient(a1, a2, b1), _orient(a1, a2, b2)
+        o3, o4 = _orient(b1, b2, a1), _orient(b1, b2, a2)
+        if o1 * o2 < 0 and o3 * o4 < 0:
+            return True
+        if abs(o1) < 1e-12 and min(a1[0], a2[0]) - 1e-9 <= b1[0] <= max(a1[0], a2[0]) + 1e-9 and min(a1[1], a2[1]) - 1e-9 <= b1[1] <= max(a1[1], a2[1]) + 1e-9:
+            return True
+        if abs(o2) < 1e-12 and min(a1[0], a2[0]) - 1e-9 <= b2[0] <= max(a1[0], a2[0]) + 1e-9 and min(a1[1], a2[1]) - 1e-9 <= b2[1] <= max(a1[1], a2[1]) + 1e-9:
+            return True
+        if abs(o3) < 1e-12 and min(b1[0], b2[0]) - 1e-9 <= a1[0] <= max(b1[0], b2[0]) + 1e-9 and min(b1[1], b2[1]) - 1e-9 <= a1[1] <= max(b1[1], b2[1]) + 1e-9:
+            return True
+        if abs(o4) < 1e-12 and min(b1[0], b2[0]) - 1e-9 <= a2[0] <= max(b1[0], b2[0]) + 1e-9 and min(b1[1], b2[1]) - 1e-9 <= a2[1] <= max(b1[1], b2[1]) + 1e-9:
+            return True
+        return False
+
+    if _pt_in_rect(p1[0], p1[1]) or _pt_in_rect(p2[0], p2[1]):
+        return 0.0
+    corners = [(xmin, ymin), (xmax, ymin), (xmax, ymax), (xmin, ymax)]
+    for i in range(4):
+        if _segs_hit(p1, p2, corners[i], corners[(i + 1) % 4]):
+            return 0.0
+    dists = [
+        _pt_seg_dist_2d(cx, cy, p1[0], p1[1], p2[0], p2[1]) for cx, cy in corners
+    ]
+    for i in range(4):
+        c1, c2 = corners[i], corners[(i + 1) % 4]
+        dists.append(_pt_seg_dist_2d(p1[0], p1[1], c1[0], c1[1], c2[0], c2[1]))
+        dists.append(_pt_seg_dist_2d(p2[0], p2[1], c1[0], c1[1], c2[0], c2[1]))
+    return min(dists)
+
+
+def _aabb_horizontal_distance_2d(b1: List[float], b2: List[float]) -> float:
+    """Horizontal 2D gap between two 3D AABBs [xmin, ymin, zmin, xmax, ymax, zmax] (0.0 if overlapping)."""
+    dx = max(0.0, max(b1[0] - b2[3], b2[0] - b1[3]))
+    dy = max(0.0, max(b1[1] - b2[4], b2[1] - b1[4]))
+    return math.hypot(dx, dy)
+
+
+def _parse_ifc_step_model(ifc_path: str) -> Dict[str, Any]:
+    """Pure-stdlib ISO-10303-21 IFC4 STEP parser extracting 3D solid meshes, hierarchy, psets, and DCD_Networks."""
+    with open(ifc_path, "r", encoding="utf-8", errors="replace") as fh:
+        raw = fh.read()
+
+    has_step = "ISO-10303-21;" in raw and "END-ISO-10303-21;" in raw
+    schema_m = re.search(r"FILE_SCHEMA\s*\(\s*\(\s*'([^']+)'", raw, re.IGNORECASE)
+    schema = schema_m.group(1) if schema_m else "UNKNOWN"
+
+    # Extract DATA section and normalize multi-line entity statements
+    data_m = re.search(r"\bDATA\s*;(.*?)\bENDSEC\s*;", raw, re.DOTALL | re.IGNORECASE)
+    ents: Dict[int, Tuple[str, str]] = {}
+    if data_m:
+        stmt_buf: List[str] = []
+        for line in data_m.group(1).splitlines():
+            s = line.strip()
+            if not s:
+                continue
+            stmt_buf.append(s)
+            if s.endswith(";"):
+                full_stmt = " ".join(stmt_buf)
+                stmt_buf = []
+                m = re.match(r"^#(\d+)\s*=\s*([A-Z0-9_]+)\((.*)\);$", full_stmt)
+                if m:
+                    ents[int(m.group(1))] = (m.group(2), m.group(3))
+
+    def get_point(eid: int) -> Tuple[float, float, float]:
+        _, a = ents[eid]
+        m = re.search(r"\(([^)]*)\)", a)
+        vals = [float(x) for x in m.group(1).split(",") if x.strip()] if m else [0.0, 0.0, 0.0]
+        return (
+            vals[0] if len(vals) > 0 else 0.0,
+            vals[1] if len(vals) > 1 else 0.0,
+            vals[2] if len(vals) > 2 else 0.0,
+        )
+
+    def get_dir(eid: int) -> Tuple[float, float, float]:
+        return _v_normalize(get_point(eid))
+
+    def get_axis2placement3d(eid: Optional[int]):
+        if eid is None or eid not in ents:
+            return _identity_mat()
+        etype, a = ents[eid]
+        if etype != "IFCAXIS2PLACEMENT3D":
+            return _identity_mat()
+        parts = _split_step_args(a)
+        loc_r = _step_refs(parts[0]) if len(parts) > 0 else []
+        axis_r = _step_refs(parts[1]) if len(parts) > 1 else []
+        ref_r = _step_refs(parts[2]) if len(parts) > 2 else []
+        origin = get_point(loc_r[0]) if loc_r else (0.0, 0.0, 0.0)
+        z_ax = get_dir(axis_r[0]) if axis_r else (0.0, 0.0, 1.0)
+        if _v_norm(z_ax) < 1e-12:
+            z_ax = (0.0, 0.0, 1.0)
+        ref_v = get_dir(ref_r[0]) if ref_r else (1.0, 0.0, 0.0)
+        dot_rz = _v_dot(ref_v, z_ax)
+        x_raw = _v_sub(ref_v, (z_ax[0] * dot_rz, z_ax[1] * dot_rz, z_ax[2] * dot_rz))
+        if _v_norm(x_raw) < 1e-9:
+            alt = (1.0, 0.0, 0.0) if abs(z_ax[0]) < 0.9 else (0.0, 1.0, 0.0)
+            dot_az = _v_dot(alt, z_ax)
+            x_raw = _v_sub(alt, (z_ax[0] * dot_az, z_ax[1] * dot_az, z_ax[2] * dot_az))
+        x_ax = _v_normalize(x_raw)
+        y_ax = _v_normalize(_v_cross(z_ax, x_ax))
+        return (x_ax, y_ax, z_ax, origin)
+
+    def get_local_placement(eid: Optional[int], depth: int = 0):
+        if eid is None or eid not in ents or depth > 12:
+            return _identity_mat()
+        etype, a = ents[eid]
+        if etype != "IFCLOCALPLACEMENT":
+            return _identity_mat()
+        parts = _split_step_args(a)
+        parent_r = _step_refs(parts[0]) if len(parts) > 0 and parts[0] != "$" else []
+        rel_r = _step_refs(parts[1]) if len(parts) > 1 and parts[1] != "$" else []
+        parent_xf = get_local_placement(parent_r[0], depth + 1) if parent_r else _identity_mat()
+        rel_xf = get_axis2placement3d(rel_r[0]) if rel_r else _identity_mat()
+        return _compose_transforms(parent_xf, rel_xf)
+
+    def extract_profile_pts_2d(prof_id: int) -> List[Tuple[float, float]]:
+        ptype, pa = ents[prof_id]
+        parts = _split_step_args(pa)
+        if ptype == "IFCARBITRARYCLOSEDPROFILEDEF":
+            curve_r = _step_refs(parts[2]) if len(parts) > 2 else []
+            if curve_r and ents[curve_r[0]][0] == "IFCPOLYLINE":
+                pt_ids = _step_refs(ents[curve_r[0]][1])
+                pts2 = [(get_point(pid)[0], get_point(pid)[1]) for pid in pt_ids]
+                if len(pts2) >= 2 and math.hypot(pts2[0][0] - pts2[-1][0], pts2[0][1] - pts2[-1][1]) < 1e-9:
+                    pts2 = pts2[:-1]
+                return pts2
+        elif ptype == "IFCRECTANGLEPROFILEDEF":
+            dx = float(parts[3]) / 2.0
+            dy = float(parts[4]) / 2.0
+            return [(-dx, -dy), (dx, -dy), (dx, dy), (-dx, dy)]
+        return []
+
+    def extract_solid_faces(rep_item_id: int, parent_xf) -> Tuple[List[List[Tuple[float, float, float]]], str]:
+        itype, ia = ents[rep_item_id]
+        if itype == "IFCEXTRUDEDAREASOLID":
+            parts = _split_step_args(ia)
+            prof_r = _step_refs(parts[0])
+            pos_r = _step_refs(parts[1]) if len(parts) > 1 and parts[1] != "$" else []
+            dir_r = _step_refs(parts[2]) if len(parts) > 2 else []
+            depth = float(parts[3]) if len(parts) > 3 else 0.0
+            if not prof_r:
+                return [], itype
+            pts2 = extract_profile_pts_2d(prof_r[0])
+            if len(pts2) < 3:
+                return [], itype
+            pos_xf = _compose_transforms(parent_xf, get_axis2placement3d(pos_r[0] if pos_r else None))
+            ext_dir = get_dir(dir_r[0]) if dir_r else (0.0, 0.0, 1.0)
+            disp = (ext_dir[0] * depth, ext_dir[1] * depth, ext_dir[2] * depth)
+            bot = [_apply_transform(pos_xf, (x, y, 0.0)) for x, y in pts2]
+            top = [_apply_transform(pos_xf, (x + disp[0], y + disp[1], disp[2])) for x, y in pts2]
+            faces: List[List[Tuple[float, float, float]]] = [list(reversed(bot)), list(top)]
+            m = len(bot)
+            for i in range(m):
+                j = (i + 1) % m
+                faces.append([bot[i], bot[j], top[j], top[i]])
+            # Ensure outward orientation (positive signed volume)
+            if _signed_mesh_volume(faces) < 0:
+                faces = [list(reversed(f)) for f in faces]
+            return faces, itype
+        if itype == "IFCFACETEDBREP":
+            shell_r = _step_refs(ia)
+            if not shell_r:
+                return [], itype
+            st, sa = ents[shell_r[0]]
+            faces = []
+            for face_id in _step_refs(sa):
+                if ents[face_id][0] != "IFCFACE":
+                    continue
+                for b_id in _step_refs(ents[face_id][1]):
+                    bt, ba = ents[b_id]
+                    if bt in ("IFCFACEOUTERBOUND", "IFCFACEBOUND"):
+                        bparts = _split_step_args(ba)
+                        orient_flag = bparts[1].strip().upper() != ".F." if len(bparts) > 1 else True
+                        loop_r = _step_refs(bparts[0])
+                        if loop_r and ents[loop_r[0]][0] == "IFCPOLYLOOP":
+                            pts = [_apply_transform(parent_xf, get_point(pid)) for pid in _step_refs(ents[loop_r[0]][1])]
+                            if not orient_flag:
+                                pts = list(reversed(pts))
+                            if len(pts) >= 3:
+                                faces.append(pts)
+            return faces, itype
+        if itype in ("IFCSHELLBASEDSURFACEMODEL", "IFCFACEBASEDSURFACEMODEL"):
+            faces = []
+            for shell_id in _step_refs(ia):
+                if shell_id not in ents:
+                    continue
+                for face_id in _step_refs(ents[shell_id][1]):
+                    if face_id not in ents or ents[face_id][0] != "IFCFACE":
+                        continue
+                    for b_id in _step_refs(ents[face_id][1]):
+                        bt, ba = ents[b_id]
+                        if bt in ("IFCFACEOUTERBOUND", "IFCFACEBOUND"):
+                            bparts = _split_step_args(ba)
+                            loop_r = _step_refs(bparts[0])
+                            if loop_r and ents[loop_r[0]][0] == "IFCPOLYLOOP":
+                                pts = [_apply_transform(parent_xf, get_point(pid)) for pid in _step_refs(ents[loop_r[0]][1])]
+                                if len(pts) >= 3:
+                                    faces.append(pts)
+            return faces, itype
+        return [], itype
+
+    # Count spatial hierarchy
+    hierarchy = {
+        "IfcProject": sum(1 for t, _ in ents.values() if t == "IFCPROJECT"),
+        "IfcSite": sum(1 for t, _ in ents.values() if t == "IFCSITE"),
+        "IfcBuilding": sum(1 for t, _ in ents.values() if t == "IFCBUILDING"),
+        "IfcBuildingStorey": sum(1 for t, _ in ents.values() if t == "IFCBUILDINGSTOREY"),
+    }
+
+    # Parse property sets attached to buildings and sites
+    psets_by_target: Dict[int, Dict[str, Dict[str, Any]]] = {}
+    for eid, (etype, ea) in ents.items():
+        if etype != "IFCRELDEFINESBYPROPERTIES":
+            continue
+        parts = _split_step_args(ea)
+        if len(parts) < 6:
+            continue
+        targets = _step_refs(parts[4])
+        pset_r = _step_refs(parts[5])
+        if not pset_r or pset_r[0] not in ents:
+            continue
+        pt, pa = ents[pset_r[0]]
+        if pt != "IFCPROPERTYSET":
+            continue
+        pparts = _split_step_args(pa)
+        pset_name = _step_unquote(pparts[2]) if len(pparts) > 2 else ""
+        prop_ids = _step_refs(pparts[4]) if len(pparts) > 4 else []
+        props: Dict[str, Any] = {}
+        for pid in prop_ids:
+            if pid not in ents or ents[pid][0] != "IFCPROPERTYSINGLEVALUE":
+                continue
+            sp = _split_step_args(ents[pid][1])
+            key = _step_unquote(sp[0]) if len(sp) > 0 else ""
+            raw_val = sp[2].strip() if len(sp) > 2 else ""
+            vm = re.match(r"^(IFC[A-Z0-9_]+)\((.*)\)$", raw_val)
+            if vm:
+                vtype, vbody = vm.group(1), vm.group(2)
+                if vtype in ("IFCLABEL", "IFCTEXT", "IFCIDENTIFIER"):
+                    props[key] = _step_unquote(vbody)
+                elif vtype == "IFCINTEGER":
+                    props[key] = int(vbody.strip())
+                elif vtype in ("IFCREAL", "IFCLENGTHMEASURE", "IFCAREAMEASURE", "IFCVOLUMEMEASURE"):
+                    props[key] = float(vbody.strip())
+                elif vtype in ("IFCBOOLEAN", "IFCLOGICAL"):
+                    props[key] = vbody.strip().upper() == ".T."
+                else:
+                    props[key] = vbody.strip()
+        for tid in targets:
+            psets_by_target.setdefault(tid, {})[pset_name] = props
+
+    # Storeys aggregated under buildings
+    storeys_by_bldg: Dict[int, List[float]] = {}
+    for eid, (etype, ea) in ents.items():
+        if etype != "IFCRELAGGREGATES":
+            continue
+        parts = _split_step_args(ea)
+        if len(parts) < 6:
+            continue
+        parent_r = _step_refs(parts[4])
+        child_r = _step_refs(parts[5])
+        if not parent_r:
+            continue
+        pid = parent_r[0]
+        if pid in ents and ents[pid][0] == "IFCBUILDING":
+            for cid in child_r:
+                if cid in ents and ents[cid][0] == "IFCBUILDINGSTOREY":
+                    sp = _split_step_args(ents[cid][1])
+                    try:
+                        elev = float(sp[9]) if len(sp) > 9 and sp[9] != "$" else 0.0
+                    except ValueError:
+                        elev = 0.0
+                    storeys_by_bldg.setdefault(pid, []).append(elev)
+
+    # Extract DCD_Networks JSON payload from IfcSite
+    networks_payload: Dict[str, Any] = {}
+    for eid, (etype, _) in ents.items():
+        if etype == "IFCSITE":
+            dcd_net = psets_by_target.get(eid, {}).get("DCD_Networks", {})
+            raw_json = dcd_net.get("json")
+            if isinstance(raw_json, str):
+                try:
+                    networks_payload = json.loads(raw_json)
+                except Exception:
+                    networks_payload = {}
+
+    # Extract building geometry elements
+    elements: List[Dict[str, Any]] = []
+    for eid, (etype, ea) in ents.items():
+        if etype != "IFCBUILDING":
+            continue
+        parts = _split_step_args(ea)
+        name = _step_unquote(parts[2]) if len(parts) > 2 else f"Building_{eid}"
+        placement_r = _step_refs(parts[5]) if len(parts) > 5 and parts[5] != "$" else []
+        rep_r = _step_refs(parts[6]) if len(parts) > 6 and parts[6] != "$" else []
+        bldg_xf = get_local_placement(placement_r[0] if placement_r else None)
+        all_faces: List[List[Tuple[float, float, float]]] = []
+        solid_types: List[str] = []
+        if rep_r and rep_r[0] in ents and ents[rep_r[0]][0] == "IFCPRODUCTDEFINITIONSHAPE":
+            pd_parts = _split_step_args(ents[rep_r[0]][1])
+            for sr_id in _step_refs(pd_parts[2]) if len(pd_parts) > 2 else []:
+                if sr_id not in ents or ents[sr_id][0] != "IFCSHAPEREPRESENTATION":
+                    continue
+                sr_parts = _split_step_args(ents[sr_id][1])
+                rep_id = _step_unquote(sr_parts[1]) if len(sr_parts) > 1 else ""
+                if rep_id and rep_id.lower() != "body":
+                    continue
+                for item_id in _step_refs(sr_parts[3]) if len(sr_parts) > 3 else []:
+                    faces, stype = extract_solid_faces(item_id, bldg_xf)
+                    all_faces.extend(faces)
+                    if stype:
+                        solid_types.append(stype)
+
+        verts = [v for f in all_faces for v in f]
+        box = None
+        if verts:
+            xs = [v[0] for v in verts]
+            ys = [v[1] for v in verts]
+            zs = [v[2] for v in verts]
+            box = [min(xs), min(ys), min(zs), max(xs), max(ys), max(zs)]
+
+        face_info = []
+        for f in all_faces:
+            nrm, area = _face_newell_normal_and_area(f)
+            if area < 1e-9:
+                continue
+            cx = sum(v[0] for v in f) / len(f)
+            cy = sum(v[1] for v in f) / len(f)
+            cz = sum(v[2] for v in f) / len(f)
+            tilt_deg = math.degrees(math.acos(max(0.0, min(1.0, abs(nrm[2])))))
+            face_info.append({
+                "pts": f,
+                "normal": nrm,
+                "area": area,
+                "centroid": (cx, cy, cz),
+                "tilt_deg": tilt_deg,
+            })
+
+        psets = psets_by_target.get(eid, {})
+        dcd = psets.get("DCD_Layout", {})
+        layout_id = str(dcd.get("LayoutId") or name)
+        layout_type = str(dcd.get("LayoutType") or "").lower()
+        phase = int(dcd["Phase"]) if "Phase" in dcd and dcd["Phase"] is not None else None
+        signed_vol = _signed_mesh_volume(all_faces) if all_faces else 0.0
+
+        elements.append({
+            "id": eid,
+            "type": etype,
+            "name": name,
+            "layout_id": layout_id,
+            "layout_type": layout_type,
+            "phase": phase,
+            "solid_types": sorted(set(solid_types)),
+            "box": box,
+            "faces": face_info,
+            "signed_volume_m3": round(signed_vol, 4),
+            "volume_m3": round(abs(signed_vol), 4),
+            "storeys": sorted(storeys_by_bldg.get(eid, [])),
+            "psets": psets,
+        })
+
+    return {
+        "has_step": has_step,
+        "schema": schema,
+        "entity_lines": raw.count("\n#"),
+        "hierarchy": hierarchy,
+        "elements": elements,
+        "networks": networks_payload,
+    }
+
+
+def _check_closed_manifold(faces: List[Dict[str, Any]], tol: float = 1e-4) -> Tuple[bool, int]:
+    """Checks that every undirected edge in a polyhedral face list is shared by exactly 2 faces with opposite directions."""
+    def qpt(p: Tuple[float, float, float]) -> Tuple[int, int, int]:
+        return (round(p[0] / tol), round(p[1] / tol), round(p[2] / tol))
+
+    dir_counts: Dict[Tuple[Tuple[int, int, int], Tuple[int, int, int]], int] = {}
+    undir_counts: Dict[Tuple[Tuple[int, int, int], Tuple[int, int, int]], int] = {}
+    for f in faces:
+        pts = [qpt(p) for p in f["pts"]]
+        n = len(pts)
+        for i in range(n):
+            u, v = pts[i], pts[(i + 1) % n]
+            if u == v:
+                continue
+            dir_counts[(u, v)] = dir_counts.get((u, v), 0) + 1
+            key = (u, v) if u < v else (v, u)
+            undir_counts[key] = undir_counts.get(key, 0) + 1
+    bad = 0
+    for (u, v), cnt in undir_counts.items():
+        if cnt != 2 or dir_counts.get((u, v), 0) != 1 or dir_counts.get((v, u), 0) != 1:
+            bad += 1
+    return bad == 0, bad
+
+
+_BASIN_EXCLUDE_RE = re.compile(
+    r"(?:^|[^a-z0-9])(bioswale|swale|bioretention|rain[_\s-]?garden|planter|drywell|trench|vault|tank|cistern|pump|station|culvert|pipe|chamber|inlet|outlet|manhole|concrete|box|building|house|office|wall|retaining)(?:[^a-z0-9]|$)",
+    re.IGNORECASE,
+)
+_BASIN_EXACT_TYPES = {
+    "stormwater_retention",
+    "stormwater_detention",
+    "retention_basin",
+    "detention_basin",
+    "stormwater_basin",
+    "retention_pond",
+    "detention_pond",
+    "wet_pond",
+    "dry_pond",
+}
+_BASIN_NAME_RE = re.compile(
+    r"(?:^|[^a-z0-9])(ret|retention[_\s-]?basin|detention[_\s-]?basin|stormwater[_\s-]?basin|retention[_\s-]?pond|detention[_\s-]?pond)(?:[^a-z0-9]|$)",
+    re.IGNORECASE,
+)
+
+_BERM_EXCLUDE_RE = re.compile(
+    r"(?:^|[^a-z0-9])(retaining|wall|rw|sheet[_\s-]?pile|shoring|bulkhead|gabion|mse|concrete|masonry|structural|parapet|foundation|footing|house|building|office|warehouse|room|slab|beam|column)(?:[^a-z0-9]|$)",
+    re.IGNORECASE,
+)
+_BERM_EXACT_TYPES = {
+    "berm",
+    "landscape_berm",
+    "earthwork_berm",
+    "acoustic_berm",
+    "screening_berm",
+    "earthen_berm",
+    "soil_berm",
+}
+_BERM_NAME_RE = re.compile(r"(?:^|[^a-z0-9])(brm|berm)(?:[^a-z0-9]|$)", re.IGNORECASE)
+
+
+def _classify_basin_element(elem: Dict[str, Any]) -> Tuple[bool, bool]:
+    """Returns (matched, is_explicit_layout_type) for unambiguous earthen retention/detention basins."""
+    lt = str(elem.get("layout_type") or "").strip().lower()
+    nm = str(elem.get("layout_id") or elem.get("name") or "").strip().lower()
+    if _BASIN_EXCLUDE_RE.search(lt) or _BASIN_EXCLUDE_RE.search(nm):
+        return False, False
+    if lt:
+        if lt in _BASIN_EXACT_TYPES or any(
+            k in lt for k in ("stormwater_retention", "stormwater_detention", "retention_basin", "detention_basin")
+        ):
+            return True, True
+        return False, False
+    if _BASIN_NAME_RE.search(nm):
+        return True, False
+    return False, False
+
+
+def _is_basin_element(elem: Dict[str, Any]) -> bool:
+    return _classify_basin_element(elem)[0]
+
+
+def _classify_berm_element(elem: Dict[str, Any]) -> Tuple[bool, bool]:
+    """Returns (matched, is_explicit_layout_type) for unambiguous earthen landscape berms (never retaining walls)."""
+    lt = str(elem.get("layout_type") or "").strip().lower()
+    nm = str(elem.get("layout_id") or elem.get("name") or "").strip().lower()
+    if _BERM_EXCLUDE_RE.search(lt) or _BERM_EXCLUDE_RE.search(nm):
+        return False, False
+    if lt:
+        if lt in _BERM_EXACT_TYPES or re.search(r"(?:^|[^a-z0-9])berm(?:[^a-z0-9]|$)", lt):
+            return True, True
+        return False, False
+    if _BERM_NAME_RE.search(nm):
+        return True, False
+    return False, False
+
+
+def _is_berm_element(elem: Dict[str, Any]) -> bool:
+    return _classify_berm_element(elem)[0]
+
+
+def verify_stormwater_basin_constructability(
+    elements: List[Dict[str, Any]],
+    min_depth_m: float = 0.6,
+    min_volume_m3: float = 100.0,
+    max_side_slope_angle_deg: float = 34.0,
+    require_sloped_walls: bool = True,
+    grade_z: float = 0.0,
+    strict_mode: str = "strict",
+) -> Dict[str, Any]:
+    """
+    Deterministic check #1: Stormwater Retention Basin Excavation Depth & Volume.
+    Verifies from actual 3D solid geometry (never trusting psets) that each retention basin:
+      - extends below finished grade (excavation_depth_m > 0 and >= min_depth_m),
+      - is NOT modeled as a flat vertical slab,
+      - has sloped embankment walls (side_slope_angle_deg <= max_side_slope_angle_deg),
+      - provides positive computable storage volume (>= min_volume_m3).
+    In strict_mode='auto' (used by audit_deliverable_files on unseen IFCs), non-explicit name-only
+    matches and compact sloped basins (0 < depth < min_depth_m or 0 < volume < min_volume_m3) emit
+    warnings instead of hard violations to avoid false positives.
+    """
+    auto_mode = str(strict_mode).lower() == "auto"
+    matched_basins = []
+    for e in elements:
+        hit, is_explicit = _classify_basin_element(e)
+        if hit:
+            matched_basins.append((e, is_explicit))
+    if not matched_basins:
+        return {"ok": True, "checked_count": 0, "basins": [], "violations": [], "warnings": []}
+
+    results = []
+    violations = []
+    warnings = []
+    tol = 1e-3
+
+    for b, is_explicit in matched_basins:
+        name = b.get("layout_id") or b.get("name") or "BASIN"
+        box = b.get("box")
+        faces = b.get("faces") or []
+        if not box or not faces:
+            msg = f"{name}: missing 3D solid geometry"
+            if auto_mode and not is_explicit:
+                warnings.append(msg)
+                results.append({"id": name, "ok": True, "error": "missing_geometry", "warnings": [msg]})
+            else:
+                violations.append(msg)
+                results.append({"id": name, "ok": False, "error": "missing_geometry"})
+            continue
+
+        z_min, z_max = box[2], box[5]
+        overall_depth = max(0.0, min(z_max, grade_z) - z_min) if z_min < grade_z else 0.0
+
+        # Detect hollow recessed open-bowl basin (upward-facing horizontal interior floor strictly between z_min and z_max)
+        interior_floors = [
+            f for f in faces
+            if f["normal"][2] >= 0.999 and (z_min + tol) < f["centroid"][2] < (z_max - tol)
+        ]
+        top_faces = [f for f in faces if abs(f["normal"][2]) >= 0.999 and abs(f["centroid"][2] - z_max) <= tol]
+        bot_faces = [f for f in faces if abs(f["normal"][2]) >= 0.999 and abs(f["centroid"][2] - z_min) <= tol]
+        side_faces = [f for f in faces if abs(f["normal"][2]) < 0.999]
+
+        max_slope_deg = max((f["tilt_deg"] for f in side_faces), default=90.0)
+        min_slope_deg = min((f["tilt_deg"] for f in side_faces), default=90.0)
+        sloped_faces = [f for f in side_faces if f["tilt_deg"] < 85.0]
+        outer_bbox_area = max(0.0, (box[3] - box[0]) * (box[4] - box[1]))
+
+        if interior_floors:
+            representation = "recessed_open_bowl"
+            inner_floor_z = min(f["centroid"][2] for f in interior_floors)
+            excavation_depth = max(0.0, z_max - inner_floor_z)
+            bottom_area = sum(f["area"] for f in interior_floors if abs(f["centroid"][2] - inner_floor_z) <= tol)
+            top_area = outer_bbox_area
+            # Exact water storage volume via divergence integral over inner cavity faces (normal.z > 0, z < z_max)
+            cavity_vol = 0.0
+            for f in faces:
+                nz = f["normal"][2]
+                if nz <= 1e-6:
+                    continue
+                pts = f["pts"]
+                if max(p[2] for p in pts) > z_max + tol:
+                    continue
+                if all(abs(p[2] - z_max) <= tol for p in pts):
+                    continue
+                p0 = pts[0]
+                for i in range(1, len(pts) - 1):
+                    p1, p2 = pts[i], pts[i + 1]
+                    cross = _v_cross(_v_sub(p1, p0), _v_sub(p2, p0))
+                    proj_area_z = 0.5 * cross[2]
+                    if proj_area_z > 0.0:
+                        avg_z = (p0[2] + p1[2] + p2[2]) / 3.0
+                        cavity_vol += (z_max - avg_z) * proj_area_z
+            storage_vol = cavity_vol
+            is_flat_slab = False
+        else:
+            excavation_depth = overall_depth
+            top_area = sum(f["area"] for f in top_faces)
+            bottom_area = sum(f["area"] for f in bot_faces)
+            storage_vol = b.get("volume_m3", abs(_signed_mesh_volume([f["pts"] for f in faces])))
+            is_vertical_prism = (len(sloped_faces) == 0) and (abs(top_area - bottom_area) <= max(1e-2, 0.01 * max(top_area, 1.0)))
+            is_flat_slab = is_vertical_prism and (excavation_depth < max(1.0, min_depth_m))
+            representation = "flat_slab" if is_flat_slab else ("solid_frustum" if sloped_faces else "vertical_excavation")
+
+        b_violations = []
+        b_warnings = []
+
+        def _record(msg: str, hard_in_auto: bool) -> None:
+            if not auto_mode or (is_explicit and hard_in_auto):
+                b_violations.append(msg)
+            else:
+                b_warnings.append(msg)
+
+        if excavation_depth <= 0.0:
+            _record(
+                f"{name}: basin has non-positive excavation depth below grade ({excavation_depth:.3f} m)",
+                hard_in_auto=True,
+            )
+        elif excavation_depth < min_depth_m:
+            _record(
+                f"{name}: flat-slab/shallow basin depth {excavation_depth:.3f} m < required {min_depth_m:.2f} m",
+                hard_in_auto=is_flat_slab,
+            )
+        if is_flat_slab:
+            _record(
+                f"{name}: basin is modeled as a flat vertical-walled slab (depth={excavation_depth:.3f} m, 0 sloped walls)",
+                hard_in_auto=True,
+            )
+        if require_sloped_walls and not sloped_faces:
+            _record(
+                f"{name}: basin lacks sloped embankment walls (max_side_slope={max_slope_deg:.2f} deg)",
+                hard_in_auto=True,
+            )
+        if require_sloped_walls and sloped_faces and max_slope_deg > max_side_slope_angle_deg + 1e-3:
+            _record(
+                f"{name}: basin side slope angle {max_slope_deg:.2f} deg exceeds limit {max_side_slope_angle_deg:.2f} deg",
+                hard_in_auto=True,
+            )
+        if storage_vol <= 0.0:
+            _record(
+                f"{name}: basin storage volume must be positive ({storage_vol:.1f} m3)",
+                hard_in_auto=True,
+            )
+        elif storage_vol < min_volume_m3:
+            _record(
+                f"{name}: basin storage volume {storage_vol:.1f} m3 < required {min_volume_m3:.1f} m3",
+                hard_in_auto=False,
+            )
+        if z_max > grade_z + 0.05:
+            _record(
+                f"{name}: basin rim max Z={z_max:.3f} m exceeds finished grade {grade_z:.3f} m",
+                hard_in_auto=False,
+            )
+
+        is_manifold, bad_edges = _check_closed_manifold(faces)
+        if not is_manifold:
+            _record(f"{name}: basin Brep shell is non-manifold ({bad_edges} bad edges)", hard_in_auto=True)
+
+        violations.extend(b_violations)
+        warnings.extend(b_warnings)
+        results.append({
+            "id": name,
+            "ok": len(b_violations) == 0,
+            "explicit_classification": is_explicit,
+            "representation": representation,
+            "solid_types": b.get("solid_types", []),
+            "z_min_m": round(z_min, 4),
+            "z_max_m": round(z_max, 4),
+            "excavation_depth_m": round(excavation_depth, 4),
+            "top_area_m2": round(top_area, 2),
+            "bottom_area_m2": round(bottom_area, 2),
+            "storage_volume_m3": round(storage_vol, 2),
+            "solid_volume_m3": round(b.get("volume_m3", 0.0), 2),
+            "max_side_slope_angle_deg": round(max_slope_deg, 2),
+            "min_side_slope_angle_deg": round(min_slope_deg, 2),
+            "side_slope_hv": round(1.0 / math.tan(math.radians(max(0.1, max_slope_deg))), 2) if max_slope_deg < 89.9 else 0.0,
+            "sloped_face_count": len(sloped_faces),
+            "is_flat_slab": is_flat_slab,
+            "is_watertight_manifold": is_manifold,
+            "violations": b_violations,
+            "warnings": b_warnings,
+        })
+
+    return {
+        "ok": len(violations) == 0,
+        "checked_count": len(matched_basins),
+        "basins": results,
+        "violations": violations,
+        "warnings": warnings,
+    }
+
+
+def verify_berm_slope_constructability(
+    elements: List[Dict[str, Any]],
+    max_slope_angle_deg: float = 34.0,
+    strict_mode: str = "strict",
+) -> Dict[str, Any]:
+    """
+    Deterministic check #2: Landscape Berm Safe Side-Slope Geometry.
+    Verifies from actual 3D solid geometry that each earthwork berm:
+      - has positive height above base,
+      - has a wider base footprint than top crest (base_width > top_width and base_area > top_area),
+      - has safe side slopes (max side slope angle from horizontal <= max_slope_angle_deg, default 34.0 deg ~ 1.5H:1V).
+    In strict_mode='auto', only explicitly classified earthwork berms (DCD_Layout.LayoutType) hard-fail;
+    ambiguous name-only matches emit warnings to prevent false positives on retaining walls or other structures.
+    """
+    auto_mode = str(strict_mode).lower() == "auto"
+    matched_berms = []
+    for e in elements:
+        hit, is_explicit = _classify_berm_element(e)
+        if hit:
+            matched_berms.append((e, is_explicit))
+    if not matched_berms:
+        return {"ok": True, "checked_count": 0, "berms": [], "violations": [], "warnings": []}
+
+    results = []
+    violations = []
+    warnings = []
+    tol = 1e-3
+
+    for bm, is_explicit in matched_berms:
+        name = bm.get("layout_id") or bm.get("name") or "BERM"
+        box = bm.get("box")
+        faces = bm.get("faces") or []
+        if not box or not faces:
+            msg = f"{name}: missing 3D solid geometry"
+            if auto_mode and not is_explicit:
+                warnings.append(msg)
+                results.append({"id": name, "ok": True, "error": "missing_geometry", "warnings": [msg]})
+            else:
+                violations.append(msg)
+                results.append({"id": name, "ok": False, "error": "missing_geometry"})
+            continue
+
+        z_min, z_max = box[2], box[5]
+        height = z_max - z_min
+        all_pts = [p for f in faces for p in f["pts"]]
+        base_pts = [p for p in all_pts if p[2] <= z_min + tol]
+        top_pts = [p for p in all_pts if p[2] >= z_max - tol]
+
+        base_dx = max(p[0] for p in base_pts) - min(p[0] for p in base_pts) if base_pts else 0.0
+        base_dy = max(p[1] for p in base_pts) - min(p[1] for p in base_pts) if base_pts else 0.0
+        top_dx = max(p[0] for p in top_pts) - min(p[0] for p in top_pts) if top_pts else 0.0
+        top_dy = max(p[1] for p in top_pts) - min(p[1] for p in top_pts) if top_pts else 0.0
+
+        base_width = min(base_dx, base_dy)
+        top_width = min(top_dx, top_dy)
+        base_length = max(base_dx, base_dy)
+        top_length = max(top_dx, top_dy)
+
+        base_area = sum(f["area"] for f in faces if abs(f["normal"][2]) >= 0.999 and abs(f["centroid"][2] - z_min) <= tol)
+        top_area = sum(f["area"] for f in faces if abs(f["normal"][2]) >= 0.999 and abs(f["centroid"][2] - z_max) <= tol)
+        side_faces = [f for f in faces if abs(f["normal"][2]) < 0.999]
+        max_slope_deg = max((f["tilt_deg"] for f in side_faces), default=90.0)
+        slope_hv = (1.0 / math.tan(math.radians(max_slope_deg))) if 0.1 < max_slope_deg < 89.9 else 0.0
+
+        b_violations = []
+        b_warnings = []
+
+        def _record(msg: str) -> None:
+            if not auto_mode or is_explicit:
+                b_violations.append(msg)
+            else:
+                b_warnings.append(msg)
+
+        if height <= 0.0:
+            _record(f"{name}: berm height must be positive ({height:.3f} m)")
+        if max_slope_deg > max_slope_angle_deg + 1e-3:
+            _record(
+                f"{name}: berm side slope angle {max_slope_deg:.2f} deg exceeds safe limit {max_slope_angle_deg:.2f} deg"
+            )
+        if base_width <= top_width + 1e-3:
+            _record(f"{name}: berm base_width ({base_width:.2f} m) must exceed top_width ({top_width:.2f} m)")
+        if base_length <= top_length + 1e-3:
+            _record(f"{name}: berm base_length ({base_length:.2f} m) must exceed top_length ({top_length:.2f} m)")
+        if base_area <= top_area + 1e-2:
+            _record(f"{name}: berm base_area ({base_area:.1f} m2) must exceed top_area ({top_area:.1f} m2)")
+
+        is_manifold, bad_edges = _check_closed_manifold(faces)
+        if not is_manifold:
+            _record(f"{name}: berm Brep shell is non-manifold ({bad_edges} bad edges)")
+
+        violations.extend(b_violations)
+        warnings.extend(b_warnings)
+        results.append({
+            "id": name,
+            "ok": len(b_violations) == 0,
+            "explicit_classification": is_explicit,
+            "solid_types": bm.get("solid_types", []),
+            "height_m": round(height, 4),
+            "base_width_m": round(base_width, 3),
+            "top_width_m": round(top_width, 3),
+            "base_length_m": round(base_length, 3),
+            "top_length_m": round(top_length, 3),
+            "base_area_m2": round(base_area, 2),
+            "top_area_m2": round(top_area, 2),
+            "volume_m3": round(bm.get("volume_m3", 0.0), 2),
+            "max_side_slope_angle_deg": round(max_slope_deg, 2),
+            "side_slope_hv": round(slope_hv, 2),
+            "is_watertight_manifold": is_manifold,
+            "violations": b_violations,
+            "warnings": b_warnings,
+        })
+
+    return {
+        "ok": len(violations) == 0,
+        "checked_count": len(matched_berms),
+        "berms": results,
+        "violations": violations,
+        "warnings": warnings,
+    }
+
+
+def verify_phase_constructability_clearance(
+    elements: List[Dict[str, Any]],
+    networks: Optional[Dict[str, Any]] = None,
+    min_clearance_m: float = 10.0,
+    min_network_encroachment_clearance_m: float = 0.0,
+    strict_mode: str = "strict",
+) -> Dict[str, Any]:
+    """
+    Deterministic check #3: Phase 1 / Phase 2 Constructability & Heavy Equipment Clearance.
+    Asserts:
+      - Zero AABB/footprint encroachment and >= min_clearance_m horizontal buffer between structures of different phases.
+      - Zero encroachment of cross-phase linear networks (roads / MV utilities) beneath/into footprints of non-endpoint
+        buildings belonging to a different phase.
+    In strict_mode='auto', actual footprint overlaps (clearance <= 0) and cross-phase network encroachments always
+    hard-fail; tight non-overlapping tie-ins (0 < clearance < min_clearance_m) hard-fail only when site-campus context
+    (DCD_Networks) is present and emit warnings otherwise.
+    """
+    auto_mode = str(strict_mode).lower() == "auto"
+    phased = [e for e in elements if e.get("phase") is not None and e.get("box") is not None]
+    phases = sorted({int(e["phase"]) for e in phased})
+    if len(phases) < 2:
+        return {
+            "ok": True,
+            "multi_phase": False,
+            "min_clearance_required_m": min_clearance_m,
+            "min_building_clearance_m": None,
+            "cross_phase_pairs": [],
+            "network_encroachments": [],
+            "violations": [],
+            "warnings": [],
+        }
+
+    net_list = (networks or {}).get("networks", []) if isinstance(networks, dict) else []
+    has_site_campus_context = bool(net_list)
+
+    pairs = []
+    violations = []
+    warnings = []
+    min_bldg_dist = float("inf")
+    for i in range(len(phased)):
+        for j in range(i + 1, len(phased)):
+            a, b = phased[i], phased[j]
+            if int(a["phase"]) == int(b["phase"]):
+                continue
+            dist = _aabb_horizontal_distance_2d(a["box"], b["box"])
+            min_bldg_dist = min(min_bldg_dist, dist)
+            aid = a.get("layout_id") or a.get("name")
+            bid = b.get("layout_id") or b.get("name")
+            overlap = dist <= 1e-6
+            below_buffer = dist < min_clearance_m - 1e-6
+            hard_fail = overlap or (below_buffer and (not auto_mode or has_site_campus_context))
+            rec = {
+                "a": f"{aid}(P{a['phase']})",
+                "b": f"{bid}(P{b['phase']})",
+                "clearance_m": round(dist, 3),
+                "ok": not hard_fail,
+            }
+            pairs.append(rec)
+            if hard_fail:
+                violations.append(
+                    f"Phase constructability clearance violation: {aid}(P{a['phase']}) <-> {bid}(P{b['phase']}) "
+                    f"is {dist:.2f} m < required {min_clearance_m:.2f} m heavy-equipment buffer"
+                )
+            elif below_buffer:
+                warnings.append(
+                    f"Phase clearance advisory (no DCD_Networks site context): {aid}(P{a['phase']}) <-> {bid}(P{b['phase']}) "
+                    f"is {dist:.2f} m (< {min_clearance_m:.2f} m recommended heavy-equipment buffer)"
+                )
+
+    # Check cross-phase linear network encroachment against non-endpoint structures of another phase
+    net_checks = []
+    net_encroachments = []
+    edges_list = ((networks or {}).get("graph", {}) or {}).get("edges", []) if isinstance(networks, dict) else []
+    endpoints_by_via: Dict[str, set] = {}
+    for ed in edges_list:
+        via = ed.get("via")
+        if via:
+            endpoints_by_via.setdefault(via, set()).update([ed.get("u"), ed.get("v")])
+
+    for net in net_list:
+        nphase = net.get("phase")
+        geom = net.get("geom") or []
+        if nphase is None or len(geom) < 2:
+            continue
+        nid = str(net.get("id") or "NET")
+        ntype = str(net.get("type") or "")
+        hw = float(net.get("width_m") or 0.0) / 2.0
+        allowed_endpoints = endpoints_by_via.get(nid, set())
+        for elem in phased:
+            if int(elem["phase"]) == int(nphase):
+                continue
+            eid = elem.get("layout_id") or elem.get("name")
+            if eid in allowed_endpoints:
+                continue
+            seg_d = min(
+                _seg_aabb_dist_2d((float(geom[k][0]), float(geom[k][1])), (float(geom[k + 1][0]), float(geom[k + 1][1])), elem["box"])
+                for k in range(len(geom) - 1)
+            )
+            edge_d = seg_d - hw
+            encroached = edge_d < (min_network_encroachment_clearance_m - 1e-6) if min_network_encroachment_clearance_m > 0 else edge_d <= 0.0
+            rec = {
+                "network": f"{nid}(P{nphase},{ntype})",
+                "structure": f"{eid}(P{elem['phase']})",
+                "centerline_clearance_m": round(seg_d, 3),
+                "edge_clearance_m": round(edge_d, 3),
+                "ok": not encroached,
+            }
+            net_checks.append(rec)
+            if encroached:
+                net_encroachments.append(rec)
+                violations.append(
+                    f"Cross-phase network encroachment: {nid}(P{nphase}) edge clearance to {eid}(P{elem['phase']}) "
+                    f"is {edge_d:.2f} m (must be > {min_network_encroachment_clearance_m:.2f} m)"
+                )
+
+    return {
+        "ok": len(violations) == 0,
+        "multi_phase": True,
+        "has_site_campus_context": has_site_campus_context,
+        "phases": phases,
+        "min_clearance_required_m": min_clearance_m,
+        "min_building_clearance_m": round(min_bldg_dist, 3) if min_bldg_dist < float("inf") else None,
+        "closest_pair": min(pairs, key=lambda x: x["clearance_m"]) if pairs else None,
+        "cross_phase_pairs": sorted(pairs, key=lambda x: x["clearance_m"]),
+        "network_checks": sorted(net_checks, key=lambda x: x["edge_clearance_m"]),
+        "network_encroachments": net_encroachments,
+        "violations": violations,
+        "warnings": warnings,
+    }
+
+
+def verify_ifc_constructability(
+    ifc_path: str,
+    min_basin_depth_m: float = 0.6,
+    min_basin_volume_m3: float = 100.0,
+    max_slope_angle_deg: float = 34.0,
+    min_phase_clearance_m: float = 10.0,
+    min_network_encroachment_clearance_m: float = 0.0,
+    strict_mode: str = "strict",
+) -> Dict[str, Any]:
+    """Runs all 3 deterministic civil/BIM constructability checks directly from an IFC4 STEP file."""
+    if not os.path.isfile(ifc_path):
+        return {
+            "ok": False,
+            "error": f"IFC file not found: {ifc_path}",
+            "violations": [f"IFC file not found: {ifc_path}"],
+            "warnings": [],
+        }
+    parsed = _parse_ifc_step_model(ifc_path)
+    elements = parsed["elements"]
+    basin_res = verify_stormwater_basin_constructability(
+        elements,
+        min_depth_m=min_basin_depth_m,
+        min_volume_m3=min_basin_volume_m3,
+        max_side_slope_angle_deg=max_slope_angle_deg,
+        strict_mode=strict_mode,
+    )
+    berm_res = verify_berm_slope_constructability(
+        elements,
+        max_slope_angle_deg=max_slope_angle_deg,
+        strict_mode=strict_mode,
+    )
+    phase_res = verify_phase_constructability_clearance(
+        elements,
+        networks=parsed.get("networks"),
+        min_clearance_m=min_phase_clearance_m,
+        min_network_encroachment_clearance_m=min_network_encroachment_clearance_m,
+        strict_mode=strict_mode,
+    )
+    violations = basin_res["violations"] + berm_res["violations"] + phase_res["violations"]
+    warnings = basin_res.get("warnings", []) + berm_res.get("warnings", []) + phase_res.get("warnings", [])
+    return {
+        "ok": parsed["has_step"] and len(violations) == 0,
+        "mode": strict_mode,
+        "schema": parsed["schema"],
+        "element_count": len(elements),
+        "stormwater_basin": basin_res,
+        "berm_slope": berm_res,
+        "phase_clearance": phase_res,
+        "violations": violations,
+        "warnings": warnings,
+    }
+
+
+def verify_ifc_file_geometry(
+    ifc_path: str,
+    clearance_tol: float = 0.0,
+    check_constructability: bool = True,
+    min_basin_depth_m: float = 0.6,
+    min_basin_volume_m3: float = 100.0,
+    max_slope_angle_deg: float = 34.0,
+    min_phase_clearance_m: float = 10.0,
+    strict_mode: str = "strict",
+) -> Dict[str, Any]:
+    """Audits IFC4 spatial hierarchy, pairwise 3D AABB element clearances, and civil/BIM constructability."""
     if not os.path.isfile(ifc_path):
         return {"ok": False, "error": f"IFC file not found: {ifc_path}"}
+
+    constructability = (
+        verify_ifc_constructability(
+            ifc_path,
+            min_basin_depth_m=min_basin_depth_m,
+            min_basin_volume_m3=min_basin_volume_m3,
+            max_slope_angle_deg=max_slope_angle_deg,
+            min_phase_clearance_m=min_phase_clearance_m,
+            strict_mode=strict_mode,
+        )
+        if check_constructability
+        else None
+    )
+    cc_ok = True if constructability is None else bool(constructability["ok"])
+
     try:
         import ifcopenshell  # type: ignore
         import ifcopenshell.geom  # type: ignore
@@ -1533,23 +2709,50 @@ def verify_ifc_file_geometry(ifc_path: str, clearance_tol: float = 0.0) -> Dict[
                         "a": f"{boxes[i]['type']}#{boxes[i]['id']}({boxes[i]['name']})",
                         "b": f"{boxes[j]['type']}#{boxes[j]['id']}({boxes[j]['name']})",
                     })
-        return {
-            "ok": all(v >= 1 for v in hierarchy.values()) and len(boxes) > 0 and len(clashes) == 0,
+        out: Dict[str, Any] = {
+            "ok": all(v >= 1 for v in hierarchy.values()) and len(boxes) > 0 and len(clashes) == 0 and cc_ok,
             "schema": schema,
             "hierarchy": hierarchy,
             "geometry_elements": len(boxes),
             "aabb_clash_count": len(clashes),
             "clashes_sample": clashes[:15],
         }
+        if constructability is not None:
+            out["constructability"] = constructability
+        return out
     except ImportError:
-        with open(ifc_path, "r", encoding="utf-8", errors="replace") as fh:
-            txt = fh.read(500000)
-        has_step = "ISO-10303-21;" in txt and "END-ISO-10303-21;" in txt
-        has_hier = all(k in txt.upper() for k in ("IFCPROJECT(", "IFCSITE(", "IFCBUILDING(", "IFCBUILDINGSTOREY("))
-        return {
-            "ok": has_step and has_hier,
-            "fallback": "stdlib_step_check",
+        parsed = _parse_ifc_step_model(ifc_path)
+        hierarchy = parsed["hierarchy"]
+        boxes = [e for e in parsed["elements"] if e.get("box") is not None]
+        clashes = []
+        for i in range(len(boxes)):
+            b1 = boxes[i]["box"]
+            for j in range(i + 1, len(boxes)):
+                b2 = boxes[j]["box"]
+                if (
+                    b1[0] - clearance_tol < b2[3] and b1[3] + clearance_tol > b2[0]
+                    and b1[1] - clearance_tol < b2[4] and b1[4] + clearance_tol > b2[1]
+                    and b1[2] - clearance_tol < b2[5] and b1[5] + clearance_tol > b2[2]
+                ):
+                    clashes.append({
+                        "a": f"{boxes[i]['type']}#{boxes[i]['id']}({boxes[i]['name']})",
+                        "b": f"{boxes[j]['type']}#{boxes[j]['id']}({boxes[j]['name']})",
+                    })
+        has_step = parsed["has_step"]
+        has_hier = all(v >= 1 for v in hierarchy.values())
+        out = {
+            "ok": has_step and has_hier and len(boxes) > 0 and len(clashes) == 0 and cc_ok,
+            "fallback": "stdlib_step_3d_check",
+            "schema": parsed["schema"],
             "has_step": has_step,
             "has_hierarchy": has_hier,
-            "entity_lines": txt.count("\n#"),
+            "hierarchy": hierarchy,
+            "entity_lines": parsed["entity_lines"],
+            "geometry_elements": len(boxes),
+            "aabb_clash_count": len(clashes),
+            "clashes_sample": clashes[:15],
         }
+        if constructability is not None:
+            out["constructability"] = constructability
+        return out
+
