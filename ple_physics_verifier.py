@@ -1276,13 +1276,21 @@ def audit_deliverable_files(paths: List[str]) -> Dict[str, Any]:
                                 report["all_passed"] = False
                                 info["error"] = f"CSV row {r_idx} has {len(r)} columns vs header {ncols} columns"
                                 break
+                            row_invalid = False
                             for cell in r:
-                                if cell.strip().lower() in (
-                                    "nan", "inf", "-inf", "null", "none", "#ref!", "#div/0!", "#value!"
+                                cs = cell.strip()
+                                csl = cs.lower()
+                                # Allow valid uppercase schema enum 'NONE' (e.g. discharge_route=NONE, CHANGE_KIND=NONE)
+                                # while still flagging leaked Python 'None' / lowercase 'none' and error tokens.
+                                if (csl == "none" and cs != "NONE") or csl in (
+                                    "nan", "inf", "-inf", "null", "#ref!", "#div/0!", "#value!"
                                 ):
                                     report["all_passed"] = False
                                     info["error"] = f"CSV row {r_idx} contains invalid cell value '{cell}'"
+                                    row_invalid = True
                                     break
+                            if row_invalid:
+                                break
                 except Exception as e:
                     report["all_passed"] = False
                     info["error"] = f"CSV parse error: {e}"

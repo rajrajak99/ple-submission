@@ -319,6 +319,18 @@ END-ISO-10303-21;
             self.assertIn("model.ifc", res["packaged_files"])
             self.assertNotIn("constructability_before_after.json", res["packaged_files"])
 
+    def test_csv_audit_allows_uppercase_none_enum_but_rejects_python_none(self):
+        with tempfile.TemporaryDirectory() as td:
+            ok_csv = Path(td) / "ok.csv"
+            ok_csv.write_text("id,discharge_route,change_kind\nC1,NONE,NONE\n")
+            self.assertTrue(pv.audit_deliverable_files([str(ok_csv)])["all_passed"])
+
+            bad_csv = Path(td) / "bad.csv"
+            bad_csv.write_text("id,discharge_route\nC1,None\n")
+            bad_res = pv.audit_deliverable_files([str(bad_csv)])
+            self.assertFalse(bad_res["all_passed"])
+            self.assertIn("None", bad_res["files"][str(bad_csv)]["error"])
+
 
 if __name__ == "__main__":
     unittest.main()
