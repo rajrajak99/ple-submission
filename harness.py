@@ -145,9 +145,11 @@ MANDATORY ENGINEERING WORKFLOW:
    - For `.xlsx` workbooks and `templates/`: inspect EVERY file in `templates/` first (all sheet names, column headers, units, enums, and notes) and preserve schemas verbatim. Ensure ZERO `#REF!`/`#DIV/0!`/`#VALUE!`/`#NAME?`/NaN cells AND ensure formula cells have cached values (recalculate via `soffice --headless --convert-to xlsx` if LibreOffice is available, or write evaluated numeric values so `openpyxl(..., data_only=True)` never reads `None`).
    - For `submission.zip`: NEVER run `zip submission.zip ...` on top of an existing archive (which can leave stale members); always remove any old `submission.zip` first or use `package_and_verify_submission_zip` + `audit_deliverables`.
 5. MCP WORLD-APP DISCIPLINE:
-   - Never probe local app ports or REST APIs via `bash` when MCP tools are available; always inspect and call MCP tools first, and verify every created email/reply/ticket/document via MCP read tools before finishing.
-6. PROGRESSIVE CHECKPOINTING & EXACT DELIVERABLES:
-   - On large packages, write an initial valid draft deliverable early rather than risking timeout with zero files, then verify, optimize, and repackage (`package_and_verify_submission_zip` + `audit_deliverables`).
+   - Never probe local ports, `/opt/*` credentials, or call raw REST/GraphQL/`curl` endpoints for OpenProject (`/api/v3`), Wiki.js (`/graphql`), Nextcloud, or other world apps via `bash` — always use exposed MCP tools (`<server>__<tool>`, `mcp_find`, `mcp_call`) and verify created items via MCP read tools before finishing.
+   - If any app endpoint or tool returns an auth error (`401`/`403`/`Unauthenticated`/`not authorized`), do NOT retry raw HTTP/scraping loops: switch immediately to the corresponding MCP tool, or if no working MCP tool exists, note the access gap explicitly and complete the deliverable from available filesystem records.
+6. EARLY CHECKPOINTING & EXACT DELIVERABLES:
+   - As soon as you have a valid, feasible (`G=1`) baseline — well before exhausting your step or time budget (never spend extended optimization loops with zero files on disk) — write and package a complete baseline `output/submission.zip` (or primary deliverable) using `package_and_verify_submission_zip` + `audit_deliverables`.
+   - After that checkpoint is safely on disk, iteratively optimize (`O'->1.0`) and cleanly overwrite `output/submission.zip` (never appending onto a stale archive), re-running `audit_deliverables` after each overwrite.
    - You have about {minutes} minutes in total; remaining time appears after tool results.
    - When all deliverables are verified on disk, stop calling tools and write a complete final summary citing created paths, verified numerical results, and governing code checks."""
 
