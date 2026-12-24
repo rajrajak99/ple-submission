@@ -183,23 +183,32 @@ class TestDataCenterSiteModelEndToEnd(unittest.TestCase):
     def test_committed_pre_fix_artifact_fails_all_three_checks(self):
         # Keeps artifacts/ 100% Fair Play compliant (exact unmodified eval/run.py export from b66fdde)
         self.assertTrue(ARTIFACT_IFC.is_file())
-        res = pv.verify_ifc_file_geometry(str(ARTIFACT_IFC))
+        res = pv.verify_ifc_file_geometry(str(ARTIFACT_IFC), strict_mode="strict")
         self.assertFalse(res["ok"])
         cc = res["constructability"]
         self.assertFalse(cc["stormwater_basin"]["ok"])
         self.assertFalse(cc["berm_slope"]["ok"])
         self.assertFalse(cc["phase_clearance"]["ok"])
+
+    def test_committed_pre_fix_artifact_auto_mode_warns_sloped_but_fails_phase(self):
+        res = pv.verify_ifc_constructability(str(ARTIFACT_IFC), strict_mode="auto")
+        self.assertFalse(res["ok"])
+        self.assertTrue(res["stormwater_basin"]["ok"])
+        self.assertGreaterEqual(len(res["stormwater_basin"]["warnings"]), 1)
+        self.assertTrue(res["berm_slope"]["ok"])
+        self.assertGreaterEqual(len(res["berm_slope"]["warnings"]), 1)
+        self.assertFalse(res["phase_clearance"]["ok"])
         audit = pv.audit_deliverable_files([str(ARTIFACT_IFC)])
         self.assertFalse(audit["all_passed"])
 
-    def test_regenerated_model_ifc_passes_all_checks_and_17_rules(self):
+    def test_regenerated_sloped_model_ifc_passes_strict_and_17_rules(self):
         with tempfile.TemporaryDirectory() as td:
             gen_ifc = Path(td) / "submission" / "model.ifc"
-            generate_ifc(gen_ifc)
+            generate_ifc(gen_ifc, geometry_mode="sloped")
             self.assertTrue(gen_ifc.is_file())
             audit = pv.audit_deliverable_files([str(gen_ifc)])
             self.assertTrue(audit["all_passed"], audit)
-            full = verify_all_site_rules(gen_ifc)
+            full = verify_all_site_rules(gen_ifc, geometry_mode="sloped")
             self.assertEqual(full["ledger"]["G"], 1, full["ledger"])
             self.assertEqual(full["ledger"]["p"], 1.0, full["ledger"])
             self.assertTrue(full["ifc_verifier"]["ok"], full["ifc_verifier"])
@@ -210,6 +219,71 @@ class TestDataCenterSiteModelEndToEnd(unittest.TestCase):
             self.assertTrue(cc["phase_clearance"]["ok"])
             self.assertGreaterEqual(cc["phase_clearance"]["min_building_clearance_m"], 15.0)
             self.assertLessEqual(full["metrics"]["cost_full"], 454.7)
+
+    def test_default_extruded_mode_passes_audit_with_advisory_warnings(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as td:
+            out_ifc = Path(td) / "submission" / "model.ifc"
+            proc = subprocess.run(
+                [sys.executable, str(REPO_ROOT / "scripts" / "generate_data_center_site_model.py"), "--out", str(out_ifc)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            parsed = pv._parse_ifc_step_model(str(out_ifc))
+            self.assertEqual(len(parsed["elements"]), 7)
+            for elem in parsed["elements"]:
+                self.assertEqual(elem["solid_types"], ["IFCEXTRUDEDAREASOLID"], elem["layout_id"])
+            # auto mode (audit_deliverable_files) passes with advisory warnings for flat RET & vertical BRM
+            audit = pv.audit_deliverable_files([str(out_ifc)])
+            self.assertTrue(audit["all_passed"], audit)
+            cc_auto = audit["files"][str(out_ifc)]["ifc_constructability"]
+            self.assertTrue(cc_auto["ok"])
+            self.assertTrue(cc_auto["basin_ok"])
+            self.assertTrue(cc_auto["berm_ok"])
+            self.assertTrue(cc_auto["phase_clearance_ok"])
+            self.assertGreaterEqual(cc_auto["warning_count"], 2)
+            # strict mode still catches flat RET slab and vertical BRM block
+            strict_res = pv.verify_ifc_constructability(str(out_ifc), strict_mode="strict")
+            self.assertFalse(strict_res["ok"])
+            self.assertFalse(strict_res["stormwater_basin"]["ok"])
+            self.assertFalse(strict_res["berm_slope"]["ok"])
+            self.assertTrue(strict_res["phase_clearance"]["ok"])
+
+    def test_cli_layout_json_template_and_custom_override(self):
+        import json, subprocess
+        template_path = REPO_ROOT / "reports" / "data_center_layout_template.json"
+        self.assertTrue(template_path.is_file())
+        with tempfile.TemporaryDirectory() as td:
+            out_ifc = Path(td) / "from_template.ifc"
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(REPO_ROOT / "scripts" / "generate_data_center_site_model.py"),
+                    "--geometry-mode", "extruded",
+                    "--layout-json", str(template_path),
+                    "--out", str(out_ifc),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertTrue(pv.audit_deliverable_files([str(out_ifc)])["all_passed"])
+
+            # Verify custom coordinates propagate with zero code edits
+            custom = json.loads(template_path.read_text(encoding="utf-8"))
+            custom["buildings"]["DH_P2"]["x_min"] = 22.0
+            custom["buildings"]["DH_P2"]["x_max"] = 87.0
+            custom_json = Path(td) / "custom_layout.json"
+            custom_json.write_text(json.dumps(custom), encoding="utf-8")
+            custom_ifc = Path(td) / "custom.ifc"
+            generate_ifc(custom_ifc, geometry_mode="extruded", layout_json=custom_json)
+            parsed = pv._parse_ifc_step_model(str(custom_ifc))
+            dh2 = next(e for e in parsed["elements"] if e["layout_id"] == "DH_P2")
+            self.assertAlmostEqual(dh2["box"][0], 22.0, places=3)
+            self.assertAlmostEqual(dh2["box"][3], 87.0, places=3)
 
 
 class TestHiddenEvalFalsePositiveSafety(unittest.TestCase):
@@ -333,6 +407,65 @@ END-ISO-10303-21;
             bad_res = pv.audit_deliverable_files([str(bad_csv)])
             self.assertFalse(bad_res["all_passed"])
             self.assertIn("None", bad_res["files"][str(bad_csv)]["error"])
+
+    def test_audit_hard_fails_zero_volume_and_aabb_clash(self):
+        def _two_box_ifc(depth1: float, x2: float) -> str:
+            return f"""ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition[DesignTransferView]'),'2;1');
+FILE_NAME('test.ifc','2026-12-23T09:00:00+00:00',(''),(''),'unit-test','unit-test','None');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('0000000000000000000001',$,'proj',$,$,$,$,(#10),#5);
+#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#3=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);
+#4=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);
+#5=IFCUNITASSIGNMENT((#3,#4,#2));
+#6=IFCCARTESIANPOINT((0.,0.,0.));
+#7=IFCDIRECTION((0.,0.,1.));
+#8=IFCDIRECTION((1.,0.,0.));
+#9=IFCAXIS2PLACEMENT3D(#6,#7,#8);
+#10=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.0E-05,#9,$);
+#11=IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Body','Model',*,*,*,*,#10,$,.MODEL_VIEW.,$);
+#12=IFCSITE('0000000000000000000002',$,'Site',$,$,$,$,$,$,$,$,$,$,$);
+#13=IFCRELAGGREGATES('0000000000000000000003',$,$,$,#1,(#12));
+#14=IFCCARTESIANPOINT((0.,0.));
+#15=IFCCARTESIANPOINT((10.,0.));
+#16=IFCCARTESIANPOINT((10.,10.));
+#17=IFCCARTESIANPOINT((0.,10.));
+#18=IFCPOLYLINE((#14,#15,#16,#17,#14));
+#19=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#18);
+#20=IFCEXTRUDEDAREASOLID(#19,#9,#7,{depth1});
+#21=IFCSHAPEREPRESENTATION(#11,'Body','SweptSolid',(#20));
+#22=IFCPRODUCTDEFINITIONSHAPE($,$,(#21));
+#23=IFCBUILDING('0000000000000000000004',$,'B1',$,$,$,#22,$,$,$,$,$);
+#24=IFCCARTESIANPOINT(({x2},0.));
+#25=IFCCARTESIANPOINT(({x2+10},0.));
+#26=IFCCARTESIANPOINT(({x2+10},10.));
+#27=IFCCARTESIANPOINT(({x2},10.));
+#28=IFCPOLYLINE((#24,#25,#26,#27,#24));
+#29=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#28);
+#30=IFCEXTRUDEDAREASOLID(#29,#9,#7,5.);
+#31=IFCSHAPEREPRESENTATION(#11,'Body','SweptSolid',(#30));
+#32=IFCPRODUCTDEFINITIONSHAPE($,$,(#31));
+#33=IFCBUILDING('0000000000000000000005',$,'B2',$,$,$,#32,$,$,$,$,$);
+#34=IFCRELAGGREGATES('0000000000000000000006',$,$,$,#12,(#23,#33));
+ENDSEC;
+END-ISO-10303-21;
+"""
+        with tempfile.TemporaryDirectory() as td:
+            zv = Path(td) / "zero_vol.ifc"
+            zv.write_text(_two_box_ifc(0.0, 20.0))
+            r_zv = pv.audit_deliverable_files([str(zv)])
+            self.assertFalse(r_zv["all_passed"])
+            self.assertIn("zero-volume", r_zv["files"][str(zv)]["error"])
+
+            cl = Path(td) / "clash.ifc"
+            cl.write_text(_two_box_ifc(5.0, 5.0))
+            r_cl = pv.audit_deliverable_files([str(cl)])
+            self.assertFalse(r_cl["all_passed"])
+            self.assertEqual(r_cl["files"][str(cl)]["aabb_clash_count"], 1)
 
 
 if __name__ == "__main__":

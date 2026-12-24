@@ -20,6 +20,7 @@ Fixes the three real-world civil/BIM constructability defects flagged during 3D 
 
 from __future__ import annotations
 
+import argparse
 import json
 import math
 import os
@@ -260,115 +261,59 @@ class StepBuilder:
         return "\n".join(header + self.lines + footer)
 
 
-def build_site_spec() -> Dict[str, Any]:
-    # 1. Berm: 5.4 m tall, 2H:1V side slopes (26.57 deg), 59.0 x 31.0 m base, 37.4 x 9.4 m crest
-    brm_x0, brm_x1, brm_y0, brm_y1 = 223.0, 282.0, 208.0, 239.0
-    brm_h = 5.4
-    brm_slope_hv = 2.0
-    brm_run = brm_h * brm_slope_hv  # 10.8 m
-    brm_faces = _make_trapezoid_frustum_faces(brm_x0, brm_x1, brm_y0, brm_y1, 0.0, brm_h, brm_run)
-    brm_base_area = (brm_x1 - brm_x0) * (brm_y1 - brm_y0)
-    brm_crest_area = (brm_x1 - brm_x0 - 2.0 * brm_run) * (brm_y1 - brm_y0 - 2.0 * brm_run)
+DEFAULT_LAYOUT_TEMPLATE = REPO_ROOT / "reports" / "data_center_layout_template.json"
 
-    # 2. Stormwater Retention Basin: recessed open-top trapezoidal basin, rim z=0.0, floor z=-2.0 m,
-    #    outer bottom z=-2.3 m, 1.5 m rim band, 3H:1V side slopes (18.43 deg)
-    ret_x0, ret_x1, ret_y0, ret_y1 = 187.0, 252.6, 18.5, 49.0
-    ret_rim_z = 0.0
-    ret_in_z = -2.0
-    ret_out_z = -2.3
-    ret_rim_band = 1.5
-    ret_slope_hv = 3.0
-    ret_faces = _make_recessed_basin_shell_faces(
-        ret_x0, ret_x1, ret_y0, ret_y1, ret_rim_z, ret_in_z, ret_out_z, ret_rim_band, ret_slope_hv
-    )
-    ret_outer_area = (ret_x1 - ret_x0) * (ret_y1 - ret_y0)
-    ret_in_top_w = (ret_x1 - ret_x0) - 2.0 * ret_rim_band
-    ret_in_top_l = (ret_y1 - ret_y0) - 2.0 * ret_rim_band
-    ret_in_bot_w = ret_in_top_w - 2.0 * (ret_rim_z - ret_in_z) * ret_slope_hv
-    ret_in_bot_l = ret_in_top_l - 2.0 * (ret_rim_z - ret_in_z) * ret_slope_hv
-    ret_in_top_area = ret_in_top_w * ret_in_top_l
-    ret_in_bot_area = ret_in_bot_w * ret_in_bot_l
-    ret_storage_vol = (2.0 / 3.0) * (
-        ret_in_top_area + ret_in_bot_area + math.sqrt(ret_in_top_area * ret_in_bot_area)
-    )
 
-    # 3. Buildings (DH_P2 shifted west to [26.0, 91.0] => 20.0 m Phase 1/2 heavy-equipment corridor from DH_P1 [111.0, 176.0])
-    buildings = [
-        {
-            "id": "DH_P1", "type": "data_hall", "phase": 1,
-            "bounds": (111.0, 176.0, 192.0, 261.4, 0.0, 10.0),
-            "height_attr": 10.0, "storeys": [0.0, 5.0], "gfa": 9022.0,
-            "kind": "rect",
+def _default_layout_dict() -> Dict[str, Any]:
+    return {
+        "metadata": {
+            "project_name": "dcbim_p6_002",
+            "site_name": "SITE_p6_002",
+            "crs": "local_meters",
         },
-        {
-            "id": "DH_P2", "type": "data_hall", "phase": 2,
-            "bounds": (26.0, 91.0, 192.0, 261.4, 0.0, 10.0),
-            "height_attr": 10.0, "storeys": [0.0, 5.0], "gfa": 9022.0,
-            "kind": "rect",
+        "buildings": {
+            "DH_P1": {
+                "type": "data_hall", "phase": 1,
+                "x_min": 111.0, "x_max": 176.0, "y_min": 192.0, "y_max": 261.4,
+                "z_min": 0.0, "z_max": 10.0, "storeys": [0.0, 5.0], "gfa_m2": 9022.0,
+            },
+            "DH_P2": {
+                "type": "data_hall", "phase": 2,
+                "x_min": 26.0, "x_max": 91.0, "y_min": 192.0, "y_max": 261.4,
+                "z_min": 0.0, "z_max": 10.0, "storeys": [0.0, 5.0], "gfa_m2": 9022.0,
+            },
+            "SUB": {
+                "type": "substation", "phase": 1,
+                "x_min": 186.0, "x_max": 211.0, "y_min": 179.8, "y_max": 220.0,
+                "z_min": 0.0, "z_max": 5.2, "storeys": [0.0], "gfa_m2": 1005.0,
+            },
+            "GEN": {
+                "type": "generator_yard", "phase": 1,
+                "x_min": 240.0, "x_max": 266.0, "y_min": 241.0, "y_max": 260.5,
+                "z_min": 0.0, "z_max": 3.5, "storeys": [0.0], "gfa_m2": 507.0,
+            },
+            "CTP": {
+                "type": "cooling_plant", "phase": 1,
+                "x_min": 186.0, "x_max": 211.0, "y_min": 229.4, "y_max": 261.5,
+                "z_min": 0.0, "z_max": 3.5, "storeys": [0.0], "gfa_m2": 802.5,
+            },
+            "BRM": {
+                "type": "berm", "phase": 1,
+                "x_min": 223.0, "x_max": 282.0, "y_min": 208.0, "y_max": 239.0,
+                "z_min": 0.0, "z_max": 5.4, "storeys": [0.0], "gfa_m2": 1829.0,
+                "slope_hv": 2.0,
+            },
+            "RET": {
+                "type": "stormwater_retention", "phase": 1,
+                "x_min": 187.0, "x_max": 252.6, "y_min": 18.5, "y_max": 49.0,
+                "z_min": -0.3, "z_max": 0.0, "storeys": [0.0], "gfa_m2": 2000.8,
+                "extruded_z_min": -0.3,
+                "sloped_inner_floor_z": -2.0,
+                "sloped_outer_floor_z": -2.3,
+                "rim_band_m": 1.5,
+                "slope_hv": 3.0,
+            },
         },
-        {
-            "id": "SUB", "type": "substation", "phase": 1,
-            "bounds": (186.0, 211.0, 179.8, 220.0, 0.0, 5.2),
-            "height_attr": 5.2, "storeys": [0.0], "gfa": 1005.0,
-            "kind": "rect",
-        },
-        {
-            "id": "GEN", "type": "generator_yard", "phase": 1,
-            "bounds": (240.0, 266.0, 241.0, 260.5, 0.0, 3.5),
-            "height_attr": 3.5, "storeys": [0.0], "gfa": 507.0,
-            "kind": "rect",
-        },
-        {
-            "id": "CTP", "type": "cooling_plant", "phase": 1,
-            "bounds": (186.0, 211.0, 229.4, 261.5, 0.0, 3.5),
-            "height_attr": 3.5, "storeys": [0.0], "gfa": 802.5,
-            "kind": "rect",
-        },
-        {
-            "id": "BRM", "type": "berm", "phase": 1,
-            "bounds": (brm_x0, brm_x1, brm_y0, brm_y1, 0.0, brm_h),
-            "height_attr": brm_h, "storeys": [0.0], "gfa": round(brm_base_area, 2),
-            "kind": "brep", "faces": brm_faces,
-            "civil_pset": [
-                ("StructureClass", "label", "sloped_earthwork_berm"),
-                ("SideSlopeRatioHV", "real", brm_slope_hv),
-                ("SideSlopeAngleDeg", "real", round(math.degrees(math.atan(1.0 / brm_slope_hv)), 2)),
-                ("BaseWidthM", "real", round(brm_y1 - brm_y0, 2)),
-                ("TopWidthM", "real", round((brm_y1 - brm_y0) - 2.0 * brm_run, 2)),
-                ("BaseAreaM2", "real", round(brm_base_area, 2)),
-                ("CrestAreaM2", "real", round(brm_crest_area, 2)),
-                ("EarthworkVolumeM3", "real", round(pv._signed_mesh_volume(brm_faces), 2)),
-            ],
-        },
-        {
-            "id": "RET", "type": "stormwater_retention", "phase": 1,
-            "bounds": (ret_x0, ret_x1, ret_y0, ret_y1, ret_out_z, ret_rim_z),
-            "height_attr": 0.0, "storeys": [0.0], "gfa": round(ret_outer_area, 2),
-            "kind": "brep", "faces": ret_faces,
-            "civil_pset": [
-                ("StructureClass", "label", "recessed_trapezoidal_basin"),
-                ("ExcavationDepthM", "real", round(ret_rim_z - ret_in_z, 2)),
-                ("RimElevationM", "real", ret_rim_z),
-                ("InvertElevationM", "real", ret_in_z),
-                ("SideSlopeRatioHV", "real", ret_slope_hv),
-                ("SideSlopeAngleDeg", "real", round(math.degrees(math.atan(1.0 / ret_slope_hv)), 2)),
-                ("TopOpeningAreaM2", "real", round(ret_in_top_area, 2)),
-                ("BottomFloorAreaM2", "real", round(ret_in_bot_area, 2)),
-                ("StorageVolumeM3", "real", round(ret_storage_vol, 2)),
-            ],
-        },
-    ]
-
-    # Networks:
-    # - RD_TRUNK: south frontage (181, 0.5) north through wetland corridor to (181, 187.0)
-    # - RD_NORTH: clears SUB/CTP (west edge x=215 > 211), clears BRM (east edge x=221 < 223, south edge y=241 > 239),
-    #             and stops cleanly at x=228 (12m from GEN, <=18m Schedule C; east edge 231 < 240, zero overlap!)
-    # - RD_WEST:  Phase 2 road from (181, 187) to (108, 187) => 17.0 m from DH_P2 (<=18m Schedule C), 9.5 m north of WET1!
-    # - MV_UTIL:  POI (319.5, 195) -> SUB (198.5, 199.9) -> bus stub (196.002, 200.001) [123.60 m >= c2c 121.60 m]
-    # - MV_P1:    SUB (198.5, 199.9) -> DH_P1 (143.5, 226.7) -> (141.253, 227.795) [63.68 m >= c2c 61.18 m]
-    # - MV_P2:    starts 1.5 m outside SUB (184.5, 206.7), routes south of DH_P1 at y=180.5 (11.5 m clear of DH_P1!),
-    #             enters DH_P2 to (70.0, 210.0) [>= c2c SUB->DH_P2 = 142.5 m]
-    networks_payload = {
         "networks": [
             {"id": "RD_TRUNK", "type": "road", "width_m": 6.0, "phase": 1, "geom": [[181.0, 0.5], [181.0, 187.0]]},
             {"id": "RD_NORTH", "type": "road", "width_m": 6.0, "phase": 1, "geom": [[181.0, 187.0], [181.0, 224.5], [218.0, 224.5], [218.0, 244.0], [228.0, 244.0]]},
@@ -386,13 +331,151 @@ def build_site_spec() -> Dict[str, Any]:
             ],
         },
     }
-    return {"buildings": buildings, "networks_payload": networks_payload}
 
 
-def generate_ifc(out_path: Path) -> Dict[str, Any]:
-    spec = build_site_spec()
+def load_layout_json(layout_path: Path) -> Dict[str, Any]:
+    """Loads and validates a teammate layout JSON file."""
+    data = json.loads(Path(layout_path).read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or "buildings" not in data:
+        raise ValueError(f"Layout JSON {layout_path} must be an object containing a 'buildings' mapping")
+    required_ids = {"DH_P1", "DH_P2", "SUB", "GEN", "CTP", "BRM", "RET"}
+    missing = sorted(required_ids - set(data["buildings"].keys()))
+    if missing:
+        raise ValueError(f"Layout JSON {layout_path} missing required buildings: {missing}")
+    return data
+
+
+def build_site_spec(
+    geometry_mode: str = "extruded",
+    layout: Dict[str, Any] | None = None,
+) -> Dict[str, Any]:
+    if geometry_mode not in ("extruded", "sloped"):
+        raise ValueError(f"Unsupported geometry_mode={geometry_mode!r}; expected 'extruded' or 'sloped'")
+    cfg = layout if layout is not None else _default_layout_dict()
+    meta = cfg.get("metadata") or {}
+    b_cfg = cfg["buildings"]
+
+    ordered_ids = ["DH_P1", "DH_P2", "SUB", "GEN", "CTP", "BRM", "RET"]
+    extra_ids = [k for k in b_cfg.keys() if k not in ordered_ids]
+
+    buildings: List[Dict[str, Any]] = []
+    for bid in ordered_ids + extra_ids:
+        entry = b_cfg[bid]
+        btype = str(entry["type"])
+        phase = int(entry.get("phase", 1))
+        x0, x1 = float(entry["x_min"]), float(entry["x_max"])
+        y0, y1 = float(entry["y_min"]), float(entry["y_max"])
+        z0 = float(entry.get("z_min", -0.3 if bid == "RET" else 0.0))
+        z1 = float(entry.get("z_max", 0.0 if bid == "RET" else 3.5))
+        if x1 <= x0 or y1 <= y0:
+            raise ValueError(f"{bid}: invalid XY footprint [{x0}, {x1}] x [{y0}, {y1}]")
+        storeys = [float(s) for s in entry.get("storeys", [0.0])]
+        footprint_area = (x1 - x0) * (y1 - y0)
+        gfa = round(float(entry["gfa_m2"]), 2) if "gfa_m2" in entry and entry["gfa_m2"] is not None else round(footprint_area * len(storeys), 2)
+
+        if geometry_mode == "sloped" and (bid == "BRM" or btype == "berm"):
+            brm_h = z1 - z0
+            brm_slope_hv = float(entry.get("slope_hv", 2.0))
+            brm_run = brm_h * brm_slope_hv
+            brm_faces = _make_trapezoid_frustum_faces(x0, x1, y0, y1, z0, z1, brm_run)
+            brm_crest_area = (x1 - x0 - 2.0 * brm_run) * (y1 - y0 - 2.0 * brm_run)
+            buildings.append({
+                "id": bid, "type": btype, "phase": phase,
+                "bounds": (x0, x1, y0, y1, z0, z1),
+                "height_attr": round(brm_h, 4), "storeys": storeys, "gfa": gfa,
+                "kind": "brep", "faces": brm_faces,
+                "civil_pset": [
+                    ("StructureClass", "label", "sloped_earthwork_berm"),
+                    ("SideSlopeRatioHV", "real", brm_slope_hv),
+                    ("SideSlopeAngleDeg", "real", round(math.degrees(math.atan(1.0 / brm_slope_hv)), 2)),
+                    ("BaseWidthM", "real", round(min(x1 - x0, y1 - y0), 2)),
+                    ("TopWidthM", "real", round(min(x1 - x0, y1 - y0) - 2.0 * brm_run, 2)),
+                    ("BaseAreaM2", "real", round(footprint_area, 2)),
+                    ("CrestAreaM2", "real", round(brm_crest_area, 2)),
+                    ("EarthworkVolumeM3", "real", round(pv._signed_mesh_volume(brm_faces), 2)),
+                ],
+            })
+        elif geometry_mode == "sloped" and (bid == "RET" or btype == "stormwater_retention"):
+            ret_rim_z = z1
+            ret_in_z = float(entry.get("sloped_inner_floor_z", -2.0))
+            ret_out_z = float(entry.get("sloped_outer_floor_z", -2.3))
+            ret_rim_band = float(entry.get("rim_band_m", 1.5))
+            ret_slope_hv = float(entry.get("slope_hv", 3.0))
+            ret_faces = _make_recessed_basin_shell_faces(
+                x0, x1, y0, y1, ret_rim_z, ret_in_z, ret_out_z, ret_rim_band, ret_slope_hv
+            )
+            ret_in_top_w = (x1 - x0) - 2.0 * ret_rim_band
+            ret_in_top_l = (y1 - y0) - 2.0 * ret_rim_band
+            ret_in_bot_w = ret_in_top_w - 2.0 * (ret_rim_z - ret_in_z) * ret_slope_hv
+            ret_in_bot_l = ret_in_top_l - 2.0 * (ret_rim_z - ret_in_z) * ret_slope_hv
+            ret_in_top_area = ret_in_top_w * ret_in_top_l
+            ret_in_bot_area = ret_in_bot_w * ret_in_bot_l
+            ret_depth = ret_rim_z - ret_in_z
+            ret_mid_area = ((ret_in_top_w + ret_in_bot_w) / 2.0) * ((ret_in_top_l + ret_in_bot_l) / 2.0)
+            ret_storage_vol = (ret_depth / 6.0) * (ret_in_top_area + 4.0 * ret_mid_area + ret_in_bot_area)
+            buildings.append({
+                "id": bid, "type": btype, "phase": phase,
+                "bounds": (x0, x1, y0, y1, ret_out_z, ret_rim_z),
+                "height_attr": 0.0, "storeys": storeys, "gfa": gfa,
+                "kind": "brep", "faces": ret_faces,
+                "civil_pset": [
+                    ("StructureClass", "label", "recessed_trapezoidal_basin"),
+                    ("ExcavationDepthM", "real", round(ret_depth, 2)),
+                    ("RimElevationM", "real", ret_rim_z),
+                    ("InvertElevationM", "real", ret_in_z),
+                    ("SideSlopeRatioHV", "real", ret_slope_hv),
+                    ("SideSlopeAngleDeg", "real", round(math.degrees(math.atan(1.0 / ret_slope_hv)), 2)),
+                    ("TopOpeningAreaM2", "real", round(ret_in_top_area, 2)),
+                    ("BottomFloorAreaM2", "real", round(ret_in_bot_area, 2)),
+                    ("StorageVolumeM3", "real", round(ret_storage_vol, 2)),
+                ],
+            })
+        else:
+            # Spec-compliant Rectangular Extruded Solid (IfcExtrudedAreaSolid)
+            if bid == "RET" or btype == "stormwater_retention":
+                ez0 = float(entry.get("extruded_z_min", z0 if z0 < z1 else -0.3))
+                ez1 = float(z1)
+                if ez1 <= ez0:
+                    raise ValueError(f"{bid}: invalid extruded Z range [{ez0}, {ez1}]")
+                height_attr = 0.0
+                bounds = (x0, x1, y0, y1, ez0, ez1)
+            else:
+                if z1 <= z0:
+                    raise ValueError(f"{bid}: invalid Z range [{z0}, {z1}]")
+                height_attr = round(z1 - z0, 4)
+                bounds = (x0, x1, y0, y1, z0, z1)
+            buildings.append({
+                "id": bid, "type": btype, "phase": phase,
+                "bounds": bounds,
+                "height_attr": height_attr, "storeys": storeys, "gfa": gfa,
+                "kind": "rect",
+            })
+
+    defaults = _default_layout_dict()
+    networks_payload = {
+        "networks": cfg.get("networks", defaults["networks"]),
+        "graph": cfg.get("graph", defaults["graph"]),
+    }
+    return {
+        "geometry_mode": geometry_mode,
+        "metadata": meta,
+        "buildings": buildings,
+        "networks_payload": networks_payload,
+    }
+
+
+def generate_ifc(
+    out_path: Path,
+    geometry_mode: str = "extruded",
+    layout_json: Path | None = None,
+) -> Dict[str, Any]:
+    layout = load_layout_json(layout_json) if layout_json is not None else None
+    spec = build_site_spec(geometry_mode=geometry_mode, layout=layout)
+    meta = spec.get("metadata") or {}
+    proj_name = str(meta.get("project_name") or "dcbim_p6_002").replace("'", "''")
+    site_name = str(meta.get("site_name") or "SITE_p6_002").replace("'", "''")
     sb = StepBuilder()
-    proj = sb.add(f"IFCPROJECT('{sb.guid()}',$,'dcbim_p6_002',$,$,$,$,(#10),#5)")
+    proj = sb.add(f"IFCPROJECT('{sb.guid()}',$,'{proj_name}',$,$,$,$,(#10),#5)")
     # Reserve unit/context ids in exact order so #5 and #10 match
     assert proj == 1
     u_len = sb.add("IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.)")
@@ -407,7 +490,7 @@ def generate_ifc(out_path: Path) -> Dict[str, Any]:
     ctx = sb.add(f"IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.0E-05,#{wcs},$)")
     assert ctx == 10
     subctx = sb.add(f"IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Body','Model',*,*,*,*,#{ctx},$,.MODEL_VIEW.,$)")
-    site = sb.add(f"IFCSITE('{sb.guid()}',$,'SITE_p6_002',$,$,$,$,$,$,$,$,$,$,$)")
+    site = sb.add(f"IFCSITE('{sb.guid()}',$,'{site_name}',$,$,$,$,$,$,$,$,$,$,$)")
     sb.add(f"IFCRELAGGREGATES('{sb.guid()}',$,$,$,#{proj},(#{site}))")
 
     bldg_ids = []
@@ -516,7 +599,7 @@ def _pl_len(geom) -> float:
     return sum(math.hypot(geom[i + 1][0] - geom[i][0], geom[i + 1][1] - geom[i][1]) for i in range(len(geom) - 1))
 
 
-def verify_all_site_rules(ifc_path: Path) -> Dict[str, Any]:
+def verify_all_site_rules(ifc_path: Path, geometry_mode: str = "extruded") -> Dict[str, Any]:
     """Re-parses the written IFC4 STEP file and verifies all 17 DCBim rules + 3 constructability checks."""
     parsed = pv._parse_ifc_step_model(str(ifc_path))
     by_id = {e["layout_id"]: e for e in parsed["elements"]}
@@ -622,8 +705,9 @@ def verify_all_site_rules(ifc_path: Path) -> Dict[str, Any]:
     ret_max_z = by_id["RET"]["box"][5]
     dh_f2f = (by_id["DH_P1"]["box"][5] - by_id["DH_P1"]["box"][2]) / len(by_id["DH_P1"]["storeys"])
 
-    # Verifier geometry + constructability
-    geom_res = pv.verify_ifc_file_geometry(str(ifc_path))
+    # Verifier geometry + constructability (auto for spec-compliant extruded solids; strict for sloped Breps)
+    strict_mode = "auto" if geometry_mode == "extruded" else "strict"
+    geom_res = pv.verify_ifc_file_geometry(str(ifc_path), strict_mode=strict_mode)
 
     # Build formal constraint ledger
     ledger = [
@@ -651,6 +735,8 @@ def verify_all_site_rules(ifc_path: Path) -> Dict[str, Any]:
     ]
     ledger_res = pv.verify_constraint_ledger(ledger)
     return {
+        "geometry_mode": geometry_mode,
+        "strict_mode": strict_mode,
         "metrics": {
             "cost_p1": round(cost_p1, 2),
             "cost_full": round(cost_full, 2),
@@ -676,10 +762,42 @@ def verify_all_site_rules(ifc_path: Path) -> Dict[str, Any]:
     }
 
 
-def main() -> None:
-    out_path = Path(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT_OUT
-    generate_ifc(out_path)
-    report = verify_all_site_rules(out_path)
+def main(argv: List[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(
+        description="Generate and verify the data-center-site-model (DCBim p6_002) IFC4 model."
+    )
+    parser.add_argument(
+        "out_path",
+        nargs="?",
+        default=None,
+        help=f"Output IFC path (default: {DEFAULT_OUT})",
+    )
+    parser.add_argument(
+        "--out",
+        dest="out_flag",
+        default=None,
+        help="Alternative flag for output IFC path",
+    )
+    parser.add_argument(
+        "--geometry-mode",
+        choices=("extruded", "sloped"),
+        default="extruded",
+        help="Geometry mode: 'extruded' (default, spec-compliant IfcExtrudedAreaSolid) or 'sloped' (IfcFacetedBrep berm & basin)",
+    )
+    parser.add_argument(
+        "--layout-json",
+        type=Path,
+        default=None,
+        help=f"Optional path to a layout JSON matching {DEFAULT_LAYOUT_TEMPLATE}",
+    )
+    args = parser.parse_args(argv)
+    out_path = Path(args.out_flag or args.out_path or DEFAULT_OUT)
+    artifacts_root = (REPO_ROOT / "artifacts").resolve()
+    if artifacts_root in out_path.resolve().parents or out_path.resolve() == artifacts_root:
+        parser.error("Refusing to write inside artifacts/ (keep eval exports unmodified for Fair Play)")
+
+    generate_ifc(out_path, geometry_mode=args.geometry_mode, layout_json=args.layout_json)
+    report = verify_all_site_rules(out_path, geometry_mode=args.geometry_mode)
     print(json.dumps(report, indent=2))
     if report["ledger"]["G"] != 1 or not report["ifc_verifier"]["ok"]:
         sys.exit(1)

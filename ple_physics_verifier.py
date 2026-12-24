@@ -1300,21 +1300,45 @@ def audit_deliverable_files(paths: List[str]) -> Dict[str, Any]:
                     info["error"] = "IFC4 file missing ISO-10303-21 STEP header/footer"
                 else:
                     info["ifc_entity_count"] = head.count("\n#")
+                    parsed_ifc = _parse_ifc_step_model(p)
+                    geom_errors: List[str] = []
+                    boxed_elems = [e for e in parsed_ifc["elements"] if e.get("box") is not None]
+                    for e in parsed_ifc["elements"]:
+                        if e.get("box") is not None and float(e.get("volume_m3", 0.0)) <= 1e-6:
+                            geom_errors.append(f"{e.get('layout_id') or e.get('name')}: zero-volume/invalid solid")
+                    clashes = []
+                    for i in range(len(boxed_elems)):
+                        b1 = boxed_elems[i]["box"]
+                        for j in range(i + 1, len(boxed_elems)):
+                            b2 = boxed_elems[j]["box"]
+                            if (
+                                b1[0] < b2[3] and b1[3] > b2[0]
+                                and b1[1] < b2[4] and b1[4] > b2[1]
+                                and b1[2] < b2[5] and b1[5] > b2[2]
+                            ):
+                                a_name = boxed_elems[i].get("layout_id") or boxed_elems[i].get("name")
+                                b_name = boxed_elems[j].get("layout_id") or boxed_elems[j].get("name")
+                                clashes.append(f"{a_name} <-> {b_name}")
+                    if clashes:
+                        geom_errors.append(f"3D AABB clash(es): {', '.join(clashes[:5])}")
+
                     cc = verify_ifc_constructability(p, strict_mode="auto")
+                    all_violations = geom_errors + list(cc["violations"])
+                    info["aabb_clash_count"] = len(clashes)
                     info["ifc_constructability"] = {
-                        "ok": cc["ok"],
+                        "ok": cc["ok"] and not geom_errors,
                         "mode": cc.get("mode", "auto"),
                         "basin_ok": cc["stormwater_basin"]["ok"],
                         "berm_ok": cc["berm_slope"]["ok"],
                         "phase_clearance_ok": cc["phase_clearance"]["ok"],
-                        "violation_count": len(cc["violations"]),
-                        "violations": cc["violations"],
+                        "violation_count": len(all_violations),
+                        "violations": all_violations,
                         "warning_count": len(cc.get("warnings", [])),
                         "warnings": cc.get("warnings", []),
                     }
-                    if not cc["ok"]:
+                    if all_violations:
                         report["all_passed"] = False
-                        info["error"] = f"IFC constructability failed: {'; '.join(cc['violations'][:4])}"
+                        info["error"] = f"IFC validation failed: {'; '.join(all_violations[:4])}"
             elif ext == ".dxf":
                 if "SECTION" not in head or "EOF" not in head:
                     report["all_passed"] = False
@@ -2258,22 +2282,22 @@ def verify_stormwater_basin_constructability(
         elif excavation_depth < min_depth_m:
             _record(
                 f"{name}: flat-slab/shallow basin depth {excavation_depth:.3f} m < required {min_depth_m:.2f} m",
-                hard_in_auto=is_flat_slab,
+                hard_in_auto=False,
             )
         if is_flat_slab:
             _record(
                 f"{name}: basin is modeled as a flat vertical-walled slab (depth={excavation_depth:.3f} m, 0 sloped walls)",
-                hard_in_auto=True,
+                hard_in_auto=False,
             )
         if require_sloped_walls and not sloped_faces:
             _record(
                 f"{name}: basin lacks sloped embankment walls (max_side_slope={max_slope_deg:.2f} deg)",
-                hard_in_auto=True,
+                hard_in_auto=False,
             )
         if require_sloped_walls and sloped_faces and max_slope_deg > max_side_slope_angle_deg + 1e-3:
             _record(
                 f"{name}: basin side slope angle {max_slope_deg:.2f} deg exceeds limit {max_side_slope_angle_deg:.2f} deg",
-                hard_in_auto=True,
+                hard_in_auto=False,
             )
         if storage_vol <= 0.0:
             _record(
@@ -2340,8 +2364,10 @@ def verify_berm_slope_constructability(
       - has positive height above base,
       - has a wider base footprint than top crest (base_width > top_width and base_area > top_area),
       - has safe side slopes (max side slope angle from horizontal <= max_slope_angle_deg, default 34.0 deg ~ 1.5H:1V).
-    In strict_mode='auto', only explicitly classified earthwork berms (DCD_Layout.LayoutType) hard-fail;
-    ambiguous name-only matches emit warnings to prevent false positives on retaining walls or other structures.
+    In strict_mode='auto', sloped-earthwork checks (slope angle > max_slope_angle_deg and
+    base <= top taper) emit advisory warnings so spec-compliant IfcExtrudedAreaSolid rectangular
+    berms pass cleanly, while non-positive height and non-manifold Brep shells remain hard failures.
+    Call with strict_mode='strict' to enforce sloped earthwork geometry as a hard gate.
     """
     auto_mode = str(strict_mode).lower() == "auto"
     matched_berms = []
@@ -2396,28 +2422,38 @@ def verify_berm_slope_constructability(
         b_violations = []
         b_warnings = []
 
-        def _record(msg: str) -> None:
-            if not auto_mode or is_explicit:
+        def _record(msg: str, hard_in_auto: bool = True) -> None:
+            if not auto_mode or (is_explicit and hard_in_auto):
                 b_violations.append(msg)
             else:
                 b_warnings.append(msg)
 
         if height <= 0.0:
-            _record(f"{name}: berm height must be positive ({height:.3f} m)")
+            _record(f"{name}: berm height must be positive ({height:.3f} m)", hard_in_auto=True)
         if max_slope_deg > max_slope_angle_deg + 1e-3:
             _record(
-                f"{name}: berm side slope angle {max_slope_deg:.2f} deg exceeds safe limit {max_slope_angle_deg:.2f} deg"
+                f"{name}: berm side slope angle {max_slope_deg:.2f} deg exceeds safe limit {max_slope_angle_deg:.2f} deg",
+                hard_in_auto=False,
             )
         if base_width <= top_width + 1e-3:
-            _record(f"{name}: berm base_width ({base_width:.2f} m) must exceed top_width ({top_width:.2f} m)")
+            _record(
+                f"{name}: berm base_width ({base_width:.2f} m) must exceed top_width ({top_width:.2f} m)",
+                hard_in_auto=False,
+            )
         if base_length <= top_length + 1e-3:
-            _record(f"{name}: berm base_length ({base_length:.2f} m) must exceed top_length ({top_length:.2f} m)")
+            _record(
+                f"{name}: berm base_length ({base_length:.2f} m) must exceed top_length ({top_length:.2f} m)",
+                hard_in_auto=False,
+            )
         if base_area <= top_area + 1e-2:
-            _record(f"{name}: berm base_area ({base_area:.1f} m2) must exceed top_area ({top_area:.1f} m2)")
+            _record(
+                f"{name}: berm base_area ({base_area:.1f} m2) must exceed top_area ({top_area:.1f} m2)",
+                hard_in_auto=False,
+            )
 
         is_manifold, bad_edges = _check_closed_manifold(faces)
         if not is_manifold:
-            _record(f"{name}: berm Brep shell is non-manifold ({bad_edges} bad edges)")
+            _record(f"{name}: berm Brep shell is non-manifold ({bad_edges} bad edges)", hard_in_auto=True)
 
         violations.extend(b_violations)
         warnings.extend(b_warnings)

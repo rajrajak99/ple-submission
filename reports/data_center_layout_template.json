@@ -1,0 +1,116 @@
+{
+  "metadata": {
+    "project_name": "dcbim_p6_002",
+    "site_name": "SITE_p6_002",
+    "crs": "local_meters",
+    "description": "Drop-in layout template for scripts/generate_data_center_site_model.py --layout-json. Coordinates and dimensions are in metres (local CRS)."
+  },
+  "buildings": {
+    "DH_P1": {
+      "type": "data_hall",
+      "phase": 1,
+      "x_min": 111.0,
+      "x_max": 176.0,
+      "y_min": 192.0,
+      "y_max": 261.4,
+      "z_min": 0.0,
+      "z_max": 10.0,
+      "storeys": [0.0, 5.0],
+      "gfa_m2": 9022.0
+    },
+    "DH_P2": {
+      "type": "data_hall",
+      "phase": 2,
+      "x_min": 26.0,
+      "x_max": 91.0,
+      "y_min": 192.0,
+      "y_max": 261.4,
+      "z_min": 0.0,
+      "z_max": 10.0,
+      "storeys": [0.0, 5.0],
+      "gfa_m2": 9022.0
+    },
+    "SUB": {
+      "type": "substation",
+      "phase": 1,
+      "x_min": 186.0,
+      "x_max": 211.0,
+      "y_min": 179.8,
+      "y_max": 220.0,
+      "z_min": 0.0,
+      "z_max": 5.2,
+      "storeys": [0.0],
+      "gfa_m2": 1005.0
+    },
+    "GEN": {
+      "type": "generator_yard",
+      "phase": 1,
+      "x_min": 240.0,
+      "x_max": 266.0,
+      "y_min": 241.0,
+      "y_max": 260.5,
+      "z_min": 0.0,
+      "z_max": 3.5,
+      "storeys": [0.0],
+      "gfa_m2": 507.0
+    },
+    "CTP": {
+      "type": "cooling_plant",
+      "phase": 1,
+      "x_min": 186.0,
+      "x_max": 211.0,
+      "y_min": 229.4,
+      "y_max": 261.5,
+      "z_min": 0.0,
+      "z_max": 3.5,
+      "storeys": [0.0],
+      "gfa_m2": 802.5
+    },
+    "BRM": {
+      "type": "berm",
+      "phase": 1,
+      "x_min": 223.0,
+      "x_max": 282.0,
+      "y_min": 208.0,
+      "y_max": 239.0,
+      "z_min": 0.0,
+      "z_max": 5.4,
+      "storeys": [0.0],
+      "gfa_m2": 1829.0,
+      "slope_hv": 2.0
+    },
+    "RET": {
+      "type": "stormwater_retention",
+      "phase": 1,
+      "x_min": 187.0,
+      "x_max": 252.6,
+      "y_min": 18.5,
+      "y_max": 49.0,
+      "z_min": -0.3,
+      "z_max": 0.0,
+      "storeys": [0.0],
+      "gfa_m2": 2000.8,
+      "extruded_z_min": -0.3,
+      "sloped_inner_floor_z": -2.0,
+      "sloped_outer_floor_z": -2.3,
+      "rim_band_m": 1.5,
+      "slope_hv": 3.0
+    }
+  },
+  "networks": [
+    {"id": "RD_TRUNK", "type": "road", "width_m": 6.0, "phase": 1, "geom": [[181.0, 0.5], [181.0, 187.0]]},
+    {"id": "RD_NORTH", "type": "road", "width_m": 6.0, "phase": 1, "geom": [[181.0, 187.0], [181.0, 224.5], [218.0, 224.5], [218.0, 244.0], [228.0, 244.0]]},
+    {"id": "RD_WEST", "type": "road", "width_m": 6.0, "phase": 2, "geom": [[181.0, 187.0], [108.0, 187.0]]},
+    {"id": "MV_UTIL", "type": "mv_power", "width_m": 0.0, "phase": 1, "geom": [[319.5, 195.0], [198.5, 199.9], [196.002, 200.001]]},
+    {"id": "MV_P1", "type": "mv_power", "width_m": 0.0, "phase": 1, "geom": [[198.5, 199.9], [143.5, 226.7], [141.253, 227.795]]},
+    {"id": "MV_P2", "type": "mv_power", "width_m": 0.0, "phase": 2, "geom": [[184.5, 206.7], [179.0, 180.5], [107.0, 180.5], [64.0, 212.0]]}
+  ],
+  "graph": {
+    "nodes": ["DH_P1", "DH_P2", "SUB", "GEN", "CTP", "BRM", "RET", "POI"],
+    "edges": [
+      {"u": "POI", "v": "SUB", "type": "utility_feed", "via": "MV_UTIL"},
+      {"u": "SUB", "v": "DH_P1", "type": "power_feed", "via": "MV_P1"},
+      {"u": "SUB", "v": "DH_P2", "type": "power_feed", "via": "MV_P2"}
+    ]
+  }
+}
