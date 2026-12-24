@@ -2,9 +2,9 @@
 """
 Reproducible Stage 1 Kaggle Writeup figure generator (300-DPI PNGs, Pillow-only).
 
-Native 16:10 (3600x2250 px @ 300 DPI) high-readability layout with tight balanced
-margins (~64-70 px) so every label is effortlessly legible at Kaggle page-viewer
-size without zooming or preview-crop clipping.
+Native 16:9 (3600x2025 px @ 300 DPI) high-readability layout with tight balanced
+margins (~68 px L/R, ~50 px T/B) so every label is effortlessly legible at Kaggle
+page-viewer size without zooming or preview-crop clipping.
 
 Strictly reads real repository data from:
   - `reports/dev_sweep_summary.json`
@@ -38,9 +38,9 @@ FONT_MONO_BOLD = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf"
 # Supersampling factor for silky-smooth anti-aliased rendering
 SS = 2
 
-# Output canvas dimensions (16:10 @ 300 DPI). Each figure is designed natively
-# at 3600x2250 with crisp ~64-70 px outer margins built directly into its layout.
-CANVAS_WH: Tuple[int, int] = (3600, 2250)
+# Output canvas dimensions (16:9 @ 300 DPI). Each figure is designed natively
+# at 3600x2025 with crisp balanced outer margins built directly into its layout.
+CANVAS_WH: Tuple[int, int] = (3600, 2025)
 
 # Colorblind-safe publication palette
 BG = "#FFFFFF"
@@ -172,7 +172,7 @@ def _save_300dpi(img: Image.Image, out_path: Path, logical_wh: Tuple[int, int]) 
 
 
 # ============================================================================
-# FIGURE 1: v8.0 Code-Gated Architecture Diagram (Native 3600x2250)
+# FIGURE 1: v8.0 Code-Gated Architecture Diagram (Native 3600x2025)
 # ============================================================================
 def generate_fig1(sweep: Dict) -> Path:
     W, H = CANVAS_WH
@@ -180,10 +180,10 @@ def generate_fig1(sweep: Dict) -> Path:
     img = Image.new("RGB", (s(W), s(H)), BG)
     d = ImageDraw.Draw(img)
 
-    f_title = fnt(FONT_BOLD, 58)
-    f_sub = fnt(FONT_REG, 29)
-    f_hdr_tag = fnt(FONT_MONO_BOLD, 24)
-    f_hdr = fnt(FONT_BOLD, 35)
+    f_title = fnt(FONT_BOLD, 56)
+    f_sub = fnt(FONT_REG, 28)
+    f_hdr_tag = fnt(FONT_MONO_BOLD, 23)
+    f_hdr = fnt(FONT_BOLD, 34)
     f_body_b = fnt(FONT_BOLD, 28)
     f_body = fnt(FONT_REG, 26.5)
     f_mono = fnt(FONT_MONO, 24)
@@ -191,12 +191,12 @@ def generate_fig1(sweep: Dict) -> Path:
     f_foot = fnt(FONT_REG, 22)
 
     # Top accent stripe aligned with figure margins
-    d.rectangle([s(M), s(34), s(W - M), s(48)], fill="#0F172A")
+    d.rectangle([s(M), s(26), s(W - M), s(38)], fill="#0F172A")
 
     # Title block
-    d.text((s(M), s(72)), "v8.0 Code-Gated PLE Agent Architecture (kavach-ple-verifier-v1)", font=f_title, fill=INK)
+    d.text((s(M), s(58)), "v8.0 Code-Gated PLE Agent Architecture (kavach-ple-verifier-v1)", font=f_title, fill=INK)
     d.text(
-        (s(M), s(148)),
+        (s(M), s(126)),
         f"Pure-stdlib tamper-proof verifier  ·  claude-opus-5-5  ·  Audited commit: {sweep.get('repo_commit', 'f5aaf18')}  ·  Exports: 6ab05b9",
         font=f_sub,
         fill=SUB,
@@ -311,9 +311,9 @@ def generate_fig1(sweep: Dict) -> Path:
 
     gap = 58
     box_w = (W - 2 * M - 4 * gap) / 5.0
-    box_y = 228
-    box_h = 1135
-    hdr_h = 158
+    box_y = 192
+    box_h = 1005
+    hdr_h = 144
 
     centers_x: List[float] = []
     for idx, st in enumerate(stages):
@@ -331,37 +331,37 @@ def generate_fig1(sweep: Dict) -> Path:
         d.rectangle([s(x0), s(y0 + hdr_h - 28), s(x1), s(y0 + hdr_h)], fill=st["header_bg"])
 
         # Header text
-        d.text((s(x0 + 30), s(y0 + 26)), st["num"], font=f_hdr_tag, fill="#CBD5E1")
-        d.text((s(x0 + 30), s(y0 + 70)), st["title"], font=f_hdr, fill="#FFFFFF")
+        d.text((s(x0 + 30), s(y0 + 22)), st["num"], font=f_hdr_tag, fill="#CBD5E1")
+        d.text((s(x0 + 30), s(y0 + 62)), st["title"], font=f_hdr, fill="#FFFFFF")
 
-        # Body items (checked to stay well inside inner width)
-        cy = y0 + hdr_h + 46
+        # Body items (checked to stay well inside inner width & above pill)
+        cy = y0 + hdr_h + 36
         for kind, txt in st["items"]:
             if kind == "b":
-                if cy > y0 + hdr_h + 60:
-                    cy += 24
+                if cy > y0 + hdr_h + 50:
+                    cy += 22
                 d.text((s(x0 + 30), s(cy)), txt, font=f_body_b, fill=INK)
-                cy += 52
+                cy += 50
             elif kind == "m":
                 d.text((s(x0 + 32), s(cy)), txt, font=f_mono, fill="#0F172A")
-                cy += 48
+                cy += 46
             else:
                 d.text((s(x0 + 30), s(cy)), txt, font=f_body, fill=SUB)
-                cy += 49
+                cy += 47
 
         # Bottom pill badge inside card
         pw, ph = _text_wh(d, st["pill"], f_badge)
         pw_l = pw / SS + 56
         px0 = x0 + (box_w - pw_l) / 2
-        py0 = y1 - 94
+        py0 = y1 - 86
         d.rounded_rectangle(
-            [s(px0), s(py0), s(px0 + pw_l), s(py0 + 62)],
-            radius=s(31),
+            [s(px0), s(py0), s(px0 + pw_l), s(py0 + 58)],
+            radius=s(29),
             fill=st["pill_bg"],
             outline=st["border"],
             width=s(3),
         )
-        d.text((s(px0 + 28), s(py0) + (s(62) - ph) // 2 - s(2)), st["pill"], font=f_badge, fill=st["pill_fg"])
+        d.text((s(px0 + 28), s(py0) + (s(58) - ph) // 2 - s(2)), st["pill"], font=f_badge, fill=st["pill_fg"])
 
         # Connecting arrow to next stage
         if idx < len(stages) - 1:
@@ -371,30 +371,30 @@ def generate_fig1(sweep: Dict) -> Path:
             _arrow(d, (ax0, ay), (ax1, ay), color="#334155", width=5.5, head=22.0)
 
     # Bottom dual boxes (bold & uncrowded)
-    rail_y0 = 1500
-    rail_y1 = 1975
+    rail_y0 = 1316
+    rail_y1 = 1770
 
     # Left bottom box: IFC4 auto vs strict policy
     lx0, lx1 = M, M + box_w * 2 + gap * 1.65
     d.rounded_rectangle([s(lx0), s(rail_y0), s(lx1), s(rail_y1)], radius=s(20), fill="#FFFBEB", outline="#D97706", width=s(4))
-    d.text((s(lx0 + 34), s(rail_y0 + 28)), "IFC4 Constructability Policy (strict_mode='auto')", font=fnt(FONT_BOLD, 30), fill="#92400E")
+    d.text((s(lx0 + 34), s(rail_y0 + 26)), "IFC4 Constructability Policy (strict_mode='auto')", font=fnt(FONT_BOLD, 30), fill="#92400E")
     left_lines = [
         ("Hard Fail:", "Corrupt/empty IFC, zero-vol solids, non-manifold Breps,\nAABB clashes, network encroachment, <10 m campus gap"),
         ("Advisory:", "Flat RET slab & vertical BRM faces (extruded eval specs)"),
         ("Exclusions:", "Retaining walls, vaults, bioswales, pump stations, tie-ins"),
         ("Strict Mode:", "Sloped earthworks (2H:1V–3H:1V, d ≥ 0.6 m, V ≥ 100 m³)"),
     ]
-    ly = rail_y0 + 96
+    ly = rail_y0 + 90
     for idx_l, (tag, desc) in enumerate(left_lines):
         d.text((s(lx0 + 34), s(ly)), tag, font=fnt(FONT_MONO_BOLD, 24), fill="#78350F")
         for sub_i, sub_ln in enumerate(desc.split("\n")):
-            d.text((s(lx0 + 240), s(ly + sub_i * 38)), sub_ln, font=fnt(FONT_REG, 24.5), fill="#451A03")
-        ly += 108 if "\n" in desc else 82
+            d.text((s(lx0 + 240), s(ly + sub_i * 36)), sub_ln, font=fnt(FONT_REG, 24.5), fill="#451A03")
+        ly += 102 if "\n" in desc else 78
 
     # Right bottom box: Read-Only Critic & Format Gate
     rx0, rx1 = lx1 + 58, W - M
     d.rounded_rectangle([s(rx0), s(rail_y0), s(rx1), s(rail_y1)], radius=s(20), fill="#F1F5F9", outline="#475569", width=s(4))
-    d.text((s(rx0 + 34), s(rail_y0 + 28)), "Read-Only Critic & Format Gate (VERIFIER_SYSTEM)", font=fnt(FONT_BOLD, 30), fill=INK)
+    d.text((s(rx0 + 34), s(rail_y0 + 26)), "Read-Only Critic & Format Gate (VERIFIER_SYSTEM)", font=fnt(FONT_BOLD, 30), fill=INK)
     right_lines = [
         ("1. Fresh Context:", "Audits disk deliverables & MCP read-back (read-only)."),
         ("2. Gap List / PASS:", "Flags missing gates, uncached XLSX, or O' headroom."),
@@ -402,18 +402,18 @@ def generate_fig1(sweep: Dict) -> Path:
         ("4. Final Format Audit:", "Re-runs audit_deliverable_files via v8.0 loader."),
         ("5. Clean Handoff:", "Summarizes verified paths, values & checks."),
     ]
-    ry = rail_y0 + 96
+    ry = rail_y0 + 90
     for tag, desc in right_lines:
         d.text((s(rx0 + 34), s(ry)), tag, font=fnt(FONT_BOLD, 25), fill="#1E293B")
         d.text((s(rx0 + 365), s(ry)), desc, font=fnt(FONT_REG, 24.5), fill=SUB)
-        ry += 72
+        ry += 68
 
     # Stage 5 -> Critic arrow
     _arrow(d, (centers_x[4], box_y + box_h + 4), (centers_x[4], rail_y0 - 4), color="#15803D", width=5.0, head=20.0)
-    d.text((s(centers_x[4] + 22), s(box_y + box_h + 48)), "Deliverables", font=fnt(FONT_BOLD, 24), fill="#166534")
+    d.text((s(centers_x[4] + 22), s(box_y + box_h + 40)), "Deliverables", font=fnt(FONT_BOLD, 24), fill="#166534")
 
     # Critic -> Planner loopback along dashed path
-    fb_y = rail_y0 - 52
+    fb_y = rail_y0 - 44
     critic_tap_x = rx0 + 480
     _dashed_line(d, (critic_tap_x, rail_y0), (critic_tap_x, fb_y), color="#4F46E5", width=4.5)
     _dashed_line(d, (critic_tap_x, fb_y), (centers_x[2], fb_y), color="#4F46E5", width=4.5)
@@ -423,7 +423,7 @@ def generate_fig1(sweep: Dict) -> Path:
     lw, lh = _text_wh(d, lbl, f_fb)
     lx_mid = 0.5 * (centers_x[2] + critic_tap_x)
     d.rounded_rectangle(
-        [s(lx_mid) - lw // 2 - s(22), s(fb_y - 26), s(lx_mid) + lw // 2 + s(22), s(fb_y + 26)],
+        [s(lx_mid) - lw // 2 - s(22), s(fb_y - 24), s(lx_mid) + lw // 2 + s(22), s(fb_y + 24)],
         radius=s(14),
         fill="#EEF2FF",
         outline="#4F46E5",
@@ -431,16 +431,16 @@ def generate_fig1(sweep: Dict) -> Path:
     )
     d.text((s(lx_mid) - lw // 2, s(fb_y) - lh // 2 - s(2)), lbl, font=f_fb, fill="#312E81")
 
-    # Stage 4 -> Policy box amber dashed arrow (routed cleanly at y = box_y + box_h + 30 above pill)
-    amber_y = box_y + box_h + 30
+    # Stage 4 -> Policy box amber dashed arrow (routed cleanly at y = box_y + box_h + 26 above pill)
+    amber_y = box_y + box_h + 26
     amber_tap_x = lx1 - 160
     _dashed_line(d, (centers_x[3], box_y + box_h + 4), (centers_x[3], amber_y), color="#D97706", width=4.2)
     _dashed_line(d, (centers_x[3], amber_y), (amber_tap_x, amber_y), color="#D97706", width=4.2)
     _arrow(d, (amber_tap_x, amber_y), (amber_tap_x, rail_y0 - 4), color="#D97706", width=4.2, head=18.0, dashed=True)
 
     # Bottom dark KPI strip
-    strip_y = 2016
-    strip_h = 110
+    strip_y = 1808
+    strip_h = 102
     d.rounded_rectangle([s(M), s(strip_y), s(W - M), s(strip_y + strip_h)], radius=s(16), fill="#0F172A")
     kpis = [
         "29 Public Dev Tasks",
@@ -458,11 +458,11 @@ def generate_fig1(sweep: Dict) -> Path:
         d.text((s(cx) - tw // 2, s(strip_y) + (s(strip_h) - th) // 2 - s(2)), text, font=kpi_f, fill="#F8FAFC")
         if i < len(kpis) - 1:
             dx = M + (i + 1) * seg_w
-            d.line([(s(dx), s(strip_y + 24)), (s(dx), s(strip_y + strip_h - 24))], fill="#334155", width=s(2.5))
+            d.line([(s(dx), s(strip_y + 22)), (s(dx), s(strip_y + strip_h - 22))], fill="#334155", width=s(2.5))
 
     # Footer
     d.text(
-        (s(M), s(2154)),
+        (s(M), s(1940)),
         "Source: ple-submission (harness.py, taskbridge.py, ple_physics_verifier.py, reports/dev_sweep_summary.json). Zero fabricated or projected metrics.",
         font=f_foot,
         fill=MUTED,
@@ -474,7 +474,7 @@ def generate_fig1(sweep: Dict) -> Path:
 
 
 # ============================================================================
-# FIGURE 2: Real Dev-Set Score vs. Trajectory Step Count (Native 3600x2250)
+# FIGURE 2: Real Dev-Set Score vs. Trajectory Step Count (Native 3600x2025)
 # ============================================================================
 def generate_fig2(sweep: Dict) -> Path:
     W, H = CANVAS_WH
@@ -497,17 +497,17 @@ def generate_fig2(sweep: Dict) -> Path:
                 ca_m = fm.get("total_cached_tokens", 0) / 1e6
                 token_notes.append(f"{t['task']}: {pt_m:.2f}M prompt ({ca_m:.2f}M cached), {ct_k:.0f}k out")
 
-    d.rectangle([s(M), s(34), s(W - M), s(48)], fill="#0F172A")
-    d.text((s(M), s(72)), "Real Dev-Set Score vs. Effort (29 Public Dev Tasks)", font=fnt(FONT_BOLD, 58), fill=INK)
+    d.rectangle([s(M), s(26), s(W - M), s(38)], fill="#0F172A")
+    d.text((s(M), s(58)), "Real Dev-Set Score vs. Effort (29 Public Dev Tasks)", font=fnt(FONT_BOLD, 56), fill=INK)
     d.text(
-        (s(M), s(148)),
+        (s(M), s(126)),
         "Actual manifest.json reward vs. trajectory.json step count  ·  Unmodified b96-r1 (6ab05b9)  ·  Zero imputed data",
-        font=fnt(FONT_REG, 29),
+        font=fnt(FONT_REG, 28),
         fill=SUB,
     )
 
     # Large plot box filling left 72% of canvas
-    px0, py0, px1, py1 = 225, 232, 2610, 1975
+    px0, py0, px1, py1 = 225, 196, 2610, 1785
     pw, ph = px1 - px0, py1 - py0
     x_min, x_max = 0.0, 180.0
     y_min, y_max = -0.055, 1.10
@@ -527,7 +527,7 @@ def generate_fig2(sweep: Dict) -> Path:
         x = sx(xv)
         d.line([(s(x), s(py0)), (s(x), s(py1))], fill=GRID, width=s(2.5))
         tw, th = _text_wh(d, str(xv), f_tick)
-        d.text((s(x) - tw // 2, s(py1 + 20)), str(xv), font=f_tick, fill=SUB)
+        d.text((s(x) - tw // 2, s(py1 + 18)), str(xv), font=f_tick, fill=SUB)
 
     for yk in range(0, 11, 2):
         yv = yk / 10.0
@@ -544,7 +544,7 @@ def generate_fig2(sweep: Dict) -> Path:
     f_ax = fnt(FONT_BOLD, 34)
     xt = "Trajectory Step Count (logged in trajectory.json)"
     tw, _ = _text_wh(d, xt, f_ax)
-    d.text((s(0.5 * (px0 + px1)) - tw // 2, s(py1 + 78)), xt, font=f_ax, fill=INK)
+    d.text((s(0.5 * (px0 + px1)) - tw // 2, s(py1 + 70)), xt, font=f_ax, fill=INK)
 
     # Rotated Y-axis label
     yt_img = Image.new("RGBA", (s(950), s(90)), (0, 0, 0, 0))
@@ -573,11 +573,10 @@ def generate_fig2(sweep: Dict) -> Path:
     for t in tasks:
         x = sx(float(t["trajectory_steps"]))
         y = sy(float(t["manifest_reward"]))
-        r_m = 24.0 if t["audit_status"] == "PASS" else (32.0 if t["audit_status"] == "FAIL" else 26.0)
+        r_m = 23.0 if t["audit_status"] == "PASS" else (31.0 if t["audit_status"] == "FAIL" else 25.0)
         marker_pos.append((t["task"], x, y, r_m))
 
-    # Collision-free outlier callouts (drawn BEFORE markers? No, leader lines first,
-    # then markers, then callout boxes so boxes always sit crisply and zero dots hide!)
+    # Collision-free outlier callouts
     f_ann_b = fnt(FONT_BOLD, 25)
     f_ann = fnt(FONT_REG, 22.5)
     callouts = [
@@ -590,7 +589,7 @@ def generate_fig2(sweep: Dict) -> Path:
         ),
         (
             "backfeed-energization-reply",
-            (108, 1.04),
+            (108, 1.045),
             ["backfeed-energization-reply", "1.000 · 69 steps · PASS"],
             "#0F766E",
             "#F0FDFA",
@@ -618,7 +617,7 @@ def generate_fig2(sweep: Dict) -> Path:
         ),
         (
             "data-hall-mep-routing-offset",
-            (132, 0.24),
+            (132, 0.245),
             ["data-hall-mep-routing-offset", "0.000 · 160 steps · PASS (.py)"],
             "#B45309",
             "#FFFBEB",
@@ -627,7 +626,7 @@ def generate_fig2(sweep: Dict) -> Path:
     task_map = {t["task"]: t for t in tasks}
 
     # Pre-compute callout boxes & verify zero dot overlap
-    pad_x, pad_y, lh_px = 18, 12, 33
+    pad_x, pad_y, lh_px = 18, 11, 32
     rendered_boxes = []
     for tname, (lx, ly), lines, bcol, bgcol in callouts:
         t = task_map[tname]
@@ -691,34 +690,34 @@ def generate_fig2(sweep: Dict) -> Path:
     # ---------------- RIGHT SIDEBAR (wide, spacious, bold) ----------------
     lx0, lx1 = 2666, W - M
     # Card 1: Disciplines
-    c1y0, c1y1 = py0, py0 + 660
+    c1y0, c1y1 = py0, py0 + 604
     d.rounded_rectangle([s(lx0), s(c1y0), s(lx1), s(c1y1)], radius=s(20), fill=CARD_BG, outline=BORDER, width=s(3.5))
-    d.text((s(lx0 + 34), s(c1y0 + 32)), "Disciplines (n = 29)", font=fnt(FONT_BOLD, 32), fill=INK)
+    d.text((s(lx0 + 34), s(c1y0 + 26)), "Disciplines (n = 29)", font=fnt(FONT_BOLD, 32), fill=INK)
     disc_counts = {disc["discipline"]: disc for disc in sweep["disciplines"]}
-    ly = c1y0 + 108
+    ly = c1y0 + 96
     for dname in sorted(DISC_COLORS.keys()):
         col = DISC_COLORS[dname]
         dc = disc_counts[dname]
         d.ellipse([s(lx0 + 34), s(ly + 10), s(lx0 + 72), s(ly + 48)], fill=col, outline="#FFFFFF", width=s(3))
         d.text((s(lx0 + 94), s(ly + 2)), f"{dname} (n={dc['total']})", font=fnt(FONT_BOLD, 26), fill=INK)
         d.text(
-            (s(lx0 + 94), s(ly + 40)),
+            (s(lx0 + 94), s(ly + 38)),
             f"μ reward = {dc['mean_manifest_reward']:.4f}  ·  μ steps = {dc['mean_steps']:.1f}",
             font=fnt(FONT_REG, 22.5),
             fill=MUTED,
         )
-        ly += 108
+        ly += 98
 
     # Card 2: Audit status markers
-    c2y0, c2y1 = c1y1 + 42, c1y1 + 42 + 440
+    c2y0, c2y1 = c1y1 + 34, c1y1 + 34 + 402
     d.rounded_rectangle([s(lx0), s(c2y0), s(lx1), s(c2y1)], radius=s(20), fill=CARD_BG, outline=BORDER, width=s(3.5))
-    d.text((s(lx0 + 34), s(c2y0 + 30)), "Deterministic Audit Status", font=fnt(FONT_BOLD, 31), fill=INK)
+    d.text((s(lx0 + 34), s(c2y0 + 26)), "Deterministic Audit Status", font=fnt(FONT_BOLD, 31), fill=INK)
     markers = [
         ("pass", "PASS (26 tasks)", "Passed audit_deliverable_files"),
         ("fail", "FAIL (1 task)", "Hard error on unmodified export"),
         ("none", "NO_FILES (2 tasks)", "Empty manifest in b96-r1 run"),
     ]
-    sy_m = c2y0 + 112
+    sy_m = c2y0 + 96
     for kind, title_m, desc_m in markers:
         mx, my = lx0 + 54, sy_m + 30
         if kind == "pass":
@@ -733,30 +732,30 @@ def generate_fig2(sweep: Dict) -> Path:
             d.line([(s(mx - r + 4), s(my + r - 4)), (s(mx + r - 4), s(my - r + 4))], fill="#DC2626", width=s(4.5))
         d.text((s(lx0 + 102), s(sy_m + 2)), title_m, font=fnt(FONT_BOLD, 26), fill=INK)
         d.text((s(lx0 + 102), s(sy_m + 38)), desc_m, font=fnt(FONT_REG, 22.5), fill=MUTED)
-        sy_m += 104
+        sy_m += 96
 
     # Card 3: Logged Token Telemetry (strictly real 3/29 records)
-    c3y0 = c2y1 + 42
+    c3y0 = c2y1 + 34
     d.rounded_rectangle([s(lx0), s(c3y0), s(lx1), s(py1)], radius=s(20), fill="#0F172A")
-    d.text((s(lx0 + 34), s(c3y0 + 32)), "Logged Token Telemetry (3 / 29)", font=fnt(FONT_BOLD, 29), fill="#F8FAFC")
+    d.text((s(lx0 + 34), s(c3y0 + 26)), "Logged Token Telemetry (3 / 29)", font=fnt(FONT_BOLD, 29), fill="#F8FAFC")
     d.text(
-        (s(lx0 + 34), s(c3y0 + 82)),
+        (s(lx0 + 34), s(c3y0 + 74)),
         "Only 3 trajectories log token counts\n(step counts plotted for all 29/29):",
         font=fnt(FONT_REG, 23),
         fill="#CBD5E1",
     )
-    ty_t = c3y0 + 172
+    ty_t = c3y0 + 158
     f_tok = fnt(FONT_MONO, 21)
     for tn in token_notes:
         wrapped = _wrap_text(d, "• " + tn, f_tok, s(lx1 - lx0 - 66))
         for wl in wrapped:
             d.text((s(lx0 + 34), s(ty_t)), wl, font=f_tok, fill="#E2E8F0")
-            ty_t += 35
-        ty_t += 22
+            ty_t += 32
+        ty_t += 18
 
     # Footer
     d.text(
-        (s(M), s(2148)),
+        (s(M), s(1940)),
         "Source: artifacts/manifest.json & artifacts/*/trajectory.json (b96-r1). Exact logged values only — no USD costs or missing tokens imputed.",
         font=fnt(FONT_REG, 22.5),
         fill=MUTED,
@@ -768,7 +767,7 @@ def generate_fig2(sweep: Dict) -> Path:
 
 
 # ============================================================================
-# FIGURE 3: 29-Task Discipline & Failure Breakdown (Native 3600x2250)
+# FIGURE 3: 29-Task Discipline & Failure Breakdown (Native 3600x2025)
 # ============================================================================
 def generate_fig3(sweep: Dict) -> Path:
     W, H = CANVAS_WH
@@ -779,31 +778,31 @@ def generate_fig3(sweep: Dict) -> Path:
     agg = sweep["aggregate"]
     discs = sorted(sweep["disciplines"], key=lambda x: (-x["total"], x["discipline"]))
 
-    d.rectangle([s(M), s(34), s(W - M), s(48)], fill="#0F172A")
-    d.text((s(M), s(72)), "29-Task Discipline Audit & Root-Cause Breakdown", font=fnt(FONT_BOLD, 58), fill=INK)
+    d.rectangle([s(M), s(26), s(W - M), s(38)], fill="#0F172A")
+    d.text((s(M), s(58)), "29-Task Discipline Audit & Root-Cause Breakdown", font=fnt(FONT_BOLD, 56), fill=INK)
     d.text(
-        (s(M), s(148)),
+        (s(M), s(126)),
         f"v8.0 sweep (audit_deliverable_files, IFC strict_mode='auto', commit {sweep.get('repo_commit', 'f5aaf18')})  ·  "
         f"Unmodified artifacts/ (6ab05b9)",
-        font=fnt(FONT_REG, 28.5),
+        font=fnt(FONT_REG, 28),
         fill=SUB,
     )
 
-    # Tall roomy dual panels filling the full 16:10 canvas
-    lp = (M, 232, 1774, 2110)
-    rp = (1826, 232, W - M, 2110)
+    # Tall roomy dual panels filling the full 16:9 canvas
+    lp = (M, 196, 1774, 1912)
+    rp = (1826, 196, W - M, 1912)
     for px0, py0, px1, py1 in (lp, rp):
         d.rounded_rectangle([s(px0), s(py0), s(px1), s(py1)], radius=s(22), fill=CARD_BG, outline=BORDER, width=s(3.5))
 
     # ---------------- LEFT PANEL: Horizontal Stacked Bar ----------------
-    d.text((s(lp[0] + 44), s(lp[1] + 38)), "A. Audit Status by Discipline (n = 29)", font=fnt(FONT_BOLD, 35), fill=INK)
+    d.text((s(lp[0] + 44), s(lp[1] + 34)), "A. Audit Status by Discipline (n = 29)", font=fnt(FONT_BOLD, 35), fill=INK)
     leg_items = [
         ("PASS (26)", STATUS_COLORS["PASS"]),
         ("FAIL (1)", STATUS_COLORS["FAIL"]),
         ("NO_FILES (2)", STATUS_COLORS["NO_FILES"]),
     ]
     lx = lp[0] + 44
-    ly_leg = lp[1] + 108
+    ly_leg = lp[1] + 98
     f_leg = fnt(FONT_BOLD, 27)
     for label, col in leg_items:
         d.rounded_rectangle([s(lx), s(ly_leg + 4), s(lx + 42), s(ly_leg + 34)], radius=s(7), fill=col)
@@ -811,23 +810,23 @@ def generate_fig3(sweep: Dict) -> Path:
         lx += _text_wh(d, label, f_leg)[0] / SS + 114
 
     bx0, bx1 = lp[0] + 485, lp[2] - 245
-    by0, by1 = lp[1] + 225, lp[3] - 180
+    by0, by1 = lp[1] + 196, lp[3] - 160
     max_n = 10.0
 
     # Vertical gridlines & ticks
     f_tick = fnt(FONT_REG, 27)
     for k in range(0, 11, 2):
         x = bx0 + (k / max_n) * (bx1 - bx0)
-        d.line([(s(x), s(by0 - 20)), (s(x), s(by1 + 12))], fill=GRID, width=s(2.5))
+        d.line([(s(x), s(by0 - 18)), (s(x), s(by1 + 10))], fill=GRID, width=s(2.5))
         tw, _ = _text_wh(d, str(k), f_tick)
-        d.text((s(x) - tw // 2, s(by1 + 26)), str(k), font=f_tick, fill=SUB)
+        d.text((s(x) - tw // 2, s(by1 + 22)), str(k), font=f_tick, fill=SUB)
 
     xt_l = "Number of Tasks"
     tw, _ = _text_wh(d, xt_l, fnt(FONT_BOLD, 30))
-    d.text((s(0.5 * (bx0 + bx1)) - tw // 2, s(by1 + 88)), xt_l, font=fnt(FONT_BOLD, 30), fill=INK)
+    d.text((s(0.5 * (bx0 + bx1)) - tw // 2, s(by1 + 78)), xt_l, font=fnt(FONT_BOLD, 30), fill=INK)
 
     row_h = (by1 - by0) / len(discs)
-    bar_h = 136
+    bar_h = 128
     for idx, disc in enumerate(discs):
         yc = by0 + (idx + 0.5) * row_h
         y0, y1 = yc - bar_h / 2, yc + bar_h / 2
@@ -860,9 +859,9 @@ def generate_fig3(sweep: Dict) -> Path:
         d.text((s(cur_x + 24), s(yc - 19)), rw_txt, font=fnt(FONT_BOLD, 27), fill=INK)
 
     # ---------------- RIGHT PANEL: Findings & Hardening Actions ----------------
-    d.text((s(rp[0] + 44), s(rp[1] + 38)), "B. Findings & Hardening Actions", font=fnt(FONT_BOLD, 35), fill=INK)
+    d.text((s(rp[0] + 44), s(rp[1] + 34)), "B. Findings & Hardening Actions", font=fnt(FONT_BOLD, 35), fill=INK)
     d.text(
-        (s(rp[0] + 44), s(rp[1] + 102)),
+        (s(rp[0] + 44), s(rp[1] + 94)),
         "Counts from reports/dev_sweep_summary.json & PR #1 / #2 fixes",
         font=fnt(FONT_REG, 25),
         fill=SUB,
@@ -877,21 +876,21 @@ def generate_fig3(sweep: Dict) -> Path:
     ]
 
     rx_bar0, rx_bar1 = rp[0] + 465, rp[2] - 320
-    ry0, ry1 = rp[1] + 225, rp[3] - 375
+    ry0, ry1 = rp[1] + 196, rp[3] - 348
     max_c = 5.0
 
     for k in range(0, 6):
         x = rx_bar0 + (k / max_c) * (rx_bar1 - rx_bar0)
-        d.line([(s(x), s(ry0 - 20)), (s(x), s(ry1 + 12))], fill=GRID, width=s(2.5))
+        d.line([(s(x), s(ry0 - 18)), (s(x), s(ry1 + 10))], fill=GRID, width=s(2.5))
         tw, _ = _text_wh(d, str(k), f_tick)
-        d.text((s(x) - tw // 2, s(ry1 + 26)), str(k), font=f_tick, fill=SUB)
+        d.text((s(x) - tw // 2, s(ry1 + 22)), str(k), font=f_tick, fill=SUB)
 
     xt_r = "Finding / Item Count"
     tw, _ = _text_wh(d, xt_r, fnt(FONT_BOLD, 30))
-    d.text((s(0.5 * (rx_bar0 + rx_bar1)) - tw // 2, s(ry1 + 88)), xt_r, font=fnt(FONT_BOLD, 30), fill=INK)
+    d.text((s(0.5 * (rx_bar0 + rx_bar1)) - tw // 2, s(ry1 + 76)), xt_r, font=fnt(FONT_BOLD, 30), fill=INK)
 
     f_row_h = (ry1 - ry0) / len(findings)
-    f_bar_h = 122
+    f_bar_h = 114
     for idx, (title_f, tag_f, cnt, col, detail_f) in enumerate(findings):
         yc = ry0 + (idx + 0.5) * f_row_h
         y0, y1 = yc - f_bar_h / 2, yc + f_bar_h / 2
@@ -905,24 +904,23 @@ def generate_fig3(sweep: Dict) -> Path:
         cs = str(cnt)
         cw, ch = _text_wh(d, cs, fnt(FONT_BOLD, 38))
         d.text((s(rx_bar0 + bw / 2) - cw // 2, s(yc) - ch // 2 - s(3)), cs, font=fnt(FONT_BOLD, 38), fill="#FFFFFF")
-        # Two-line crisp detail note cleanly inside right panel margin
         det_lines = detail_f.split("\n")
         dy_start = yc - (len(det_lines) * 32) / 2.0 + 2
         for di, dln in enumerate(det_lines):
             d.text((s(rx_bar0 + bw + 22), s(dy_start + di * 34)), dln, font=fnt(FONT_REG, 24), fill=SUB)
 
     # Dark summary callout card inside right panel
-    cy0, cy1 = rp[3] - 196, rp[3] - 38
+    cy0, cy1 = rp[3] - 178, rp[3] - 34
     d.rounded_rectangle([s(rp[0] + 44), s(cy0), s(rp[2] - 44), s(cy1)], radius=s(18), fill="#0F172A")
     pass_rate = agg["pass_rate_of_with_deliverables"] * 100.0
     d.text(
-        (s(rp[0] + 82), s(cy0 + 30)),
+        (s(rp[0] + 82), s(cy0 + 26)),
         f"{agg['pass']} / {agg['with_deliverables']} ({pass_rate:.2f}%) Exported Deliverables PASS",
         font=fnt(FONT_BOLD, 31),
         fill="#4ADE80",
     )
     d.text(
-        (s(rp[0] + 82), s(cy0 + 88)),
+        (s(rp[0] + 82), s(cy0 + 80)),
         f"Mean reward: {agg['mean_manifest_reward']:.4f}  ·  24/24 unit tests  ·  Sloped Brep ref: 8 → 0 strict violations (448.41 ≤ 454.7)",
         font=fnt(FONT_REG, 23.5),
         fill="#E2E8F0",
@@ -930,7 +928,7 @@ def generate_fig3(sweep: Dict) -> Path:
 
     # Footer
     d.text(
-        (s(M), s(2148)),
+        (s(M), s(1940)),
         "Source: reports/dev_sweep_summary.json & reports/constructability_before_after.json. Note: 1 hard error + 7 advisories all originate from unmodified b66fdde data-center-site-model.",
         font=fnt(FONT_REG, 22),
         fill=MUTED,
