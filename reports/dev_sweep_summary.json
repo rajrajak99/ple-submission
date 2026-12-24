@@ -1,0 +1,776 @@
+{
+  "schema_version": 1,
+  "generated_at_utc": "2026-12-24T04:36:10Z",
+  "repo_commit": "f5aaf18",
+  "verifier_loader": "v8.0 dynamic loader (importlib.util.spec_from_file_location('kv', 'ple_physics_verifier.py'))",
+  "audit_mode": "audit_deliverable_files (IFC strict_mode='auto')",
+  "manifest_harness_commit": "6ab05b9f5f256b4ce148c20498b255712fdfbf26",
+  "aggregate": {
+    "total_tasks": 29,
+    "with_deliverables": 27,
+    "pass": 26,
+    "fail": 1,
+    "no_files": 2,
+    "pass_rate_of_with_deliverables": 0.963,
+    "total_hard_errors": 1,
+    "total_advisory_warnings": 7,
+    "mean_manifest_reward": 0.4912
+  },
+  "disciplines": [
+    {
+      "discipline": "Civil / Site / BIM",
+      "total": 7,
+      "pass": 6,
+      "fail": 1,
+      "no_files": 0,
+      "hard_errors": 1,
+      "warnings": 7,
+      "mean_manifest_reward": 0.6781,
+      "mean_steps": 57.0
+    },
+    {
+      "discipline": "Electrical / DER / Utility",
+      "total": 9,
+      "pass": 8,
+      "fail": 0,
+      "no_files": 1,
+      "hard_errors": 0,
+      "warnings": 0,
+      "mean_manifest_reward": 0.4822,
+      "mean_steps": 86.7
+    },
+    {
+      "discipline": "Fire / CFD",
+      "total": 3,
+      "pass": 3,
+      "fail": 0,
+      "no_files": 0,
+      "hard_errors": 0,
+      "warnings": 0,
+      "mean_manifest_reward": 0.66,
+      "mean_steps": 57.0
+    },
+    {
+      "discipline": "Mechanical / MEP",
+      "total": 4,
+      "pass": 4,
+      "fail": 0,
+      "no_files": 0,
+      "hard_errors": 0,
+      "warnings": 0,
+      "mean_manifest_reward": 0.2885,
+      "mean_steps": 127.5
+    },
+    {
+      "discipline": "Structural / Construction",
+      "total": 6,
+      "pass": 5,
+      "fail": 0,
+      "no_files": 1,
+      "hard_errors": 0,
+      "warnings": 0,
+      "mean_manifest_reward": 0.3376,
+      "mean_steps": 96.8
+    }
+  ],
+  "hardening_summary": [
+    {
+      "change": "v8.0 tamper-proof runtime (`b66fdde`)",
+      "before": "Solver could overwrite `/tmp/ple_physics_verifier.py`, causing audit `AttributeError`",
+      "after": "Read-only guard + `.kavach_verifier_runtime.py` dynamic loader (`force=True`)"
+    },
+    {
+      "change": "CSV uppercase `NONE` enum (`819578b` / PR #1)",
+      "before": "2 false-positive FAILs (`cooling-water-flush-plan`, `eor-review-corrections`); 25/27 passing",
+      "after": "Allows exact uppercase `'NONE'` schema enum while rejecting Python `'None'` / `'null'` / `'nan'` / Excel errors"
+    },
+    {
+      "change": "IFC constructability + `auto` mode (`819578b` + `f5aaf18`)",
+      "before": "No 3D IFC basin/berm/phase checks; or sloped checks risked hard-failing spec-compliant extruded solids",
+      "after": "`strict_mode='auto'` downgrades flat `RET`/vertical `BRM` to advisory warnings while hard-failing clashes, zero-volume, non-manifold Breps, and campus `<10 m` phase gap (`data-center-site-model` baseline `b66fdde` export flags 1 hard phase gap + 7 slope advisories)"
+    },
+    {
+      "change": "Rules 5 & 6 prompt hardening (`df600c4` / PR #2)",
+      "before": "2 `NO_FILES` tasks (`solar-witness-test-package`: raw REST `Unauthenticated`; `foundation-strategy`: 73 steps, no checkpoint)",
+      "after": "Rule 5 mandates MCP tools + clean auth fallback; Rule 6 mandates early `G=1` `output/submission.zip` checkpoint + `audit_deliverable_files`"
+    }
+  ],
+  "data_center_sloped_benchmark": {
+    "before_violations": 8,
+    "after_violations": 0,
+    "ret_depth_before_m": 0.3,
+    "ret_depth_after_m": 2.0,
+    "ret_volume_after_m3": 2457.8,
+    "brm_slope_before_deg": 90.0,
+    "brm_slope_after_deg": 26.57,
+    "phase_gap_before_m": 5.0,
+    "phase_gap_after_m": 20.0,
+    "after_cost_full": 448.41
+  },
+  "tasks": [
+    {
+      "task": "backfeed-energization-reply",
+      "discipline": "Electrical / DER / Utility",
+      "manifest_reward": 1.0,
+      "manifest_ended": "ok",
+      "trajectory_steps": 69,
+      "file_count": 3,
+      "file_types": [
+        ".docx",
+        ".log",
+        ".txt"
+      ],
+      "zip_inner_types": [],
+      "audit_status": "PASS",
+      "hard_error_count": 0,
+      "warning_count": 0,
+      "checks_triggered": [
+        "docx_valid"
+      ],
+      "hard_errors": [],
+      "warnings": [],
+      "note": ""
+    },
+    {
+      "task": "cooling-water-flush-plan",
+      "discipline": "Mechanical / MEP",
+      "manifest_reward": 0.461348,
+      "manifest_ended": "ok",
+      "trajectory_steps": 111,
+      "file_count": 1,
+      "file_types": [
+        ".zip"
+      ],
+      "zip_inner_types": [
+        ".csv",
+        ".json",
+        ".md"
+      ],
+      "audit_status": "PASS",
+      "hard_error_count": 0,
+      "warning_count": 0,
+      "checks_triggered": [
+        "zip_check"
+      ],
+      "hard_errors": [],
+      "warnings": [],
+      "note": ""
+    },
+    {
+      "task": "data-center-site-model",
+      "discipline": "Civil / Site / BIM",
+      "manifest_reward": 1.0,
+      "manifest_ended": "ok",
+      "trajectory_steps": 39,
+      "file_count": 1,
+      "file_types": [
+        ".ifc"
+      ],
+      "zip_inner_types": [],
+      "audit_status": "FAIL",
+      "hard_error_count": 1,
+      "warning_count": 7,
+      "checks_triggered": [
+        "aabb_clash(0)",
+        "ifc_constructability(mode=auto,basin=True,berm=True,phase=False)",
+        "ifc_step"
+      ],
+      "hard_errors": [
+        "model.ifc: Phase constructability clearance violation: DH_P1(P1) <-> DH_P2(P2) is 5.00 m < required 10.00 m heavy-equipment buffer"
+      ],
+      "warnings": [
+        "model.ifc: RET: flat-slab/shallow basin depth 0.300 m < required 0.60 m",
+        "model.ifc: RET: basin is modeled as a flat vertical-walled slab (depth=0.300 m, 0 sloped walls)",
+        "model.ifc: RET: basin lacks sloped embankment walls (max_side_slope=90.00 deg)",
+        "model.ifc: BRM: berm side slope angle 90.00 deg exceeds safe limit 34.00 deg",
+        "model.ifc: BRM: berm base_width (29.50 m) must exceed top_width (29.50 m)",
+        "model.ifc: BRM: berm base_length (54.00 m) must exceed top_length (54.00 m)",
+        "model.ifc: BRM: berm base_area (1593.0 m2) must exceed top_area (1593.0 m2)"
+      ],
+      "note": "model.ifc: Phase constructability clearance violation: DH_P1(P1) <-> DH_P2(P2) is 5.00 m < required 10.00 m heavy-equipment buffer"
+    },
+    {
+      "task": "data-hall-device-takeoff",
+      "discipline": "Electrical / DER / Utility",
+      "manifest_reward": 0.382609,
+      "manifest_ended": "ok",
+      "trajectory_steps": 151,
+      "file_count": 1,
+      "file_types": [
+        ".zip"
+      ],
+      "zip_inner_types": [
+        ".csv",
+        ".md"
+      ],
+      "audit_status": "PASS",
+      "hard_error_count": 0,
+      "warning_count": 0,
+      "checks_triggered": [
+        "zip_check"
+      ],
+      "hard_errors": [],
+      "warnings": [],
+      "note": ""
+    },
+    {
+      "task": "data-hall-mep-routing",
+      "discipline": "Mechanical / MEP",
+      "manifest_reward": 0.0,
+      "manifest_ended": "ok",
+      "trajectory_steps": 124,
+      "file_count": 1,
+      "file_types": [
+        ".py"
+      ],
+      "zip_inner_types": [],
+      "audit_status": "PASS",
+      "hard_error_count": 0,
+      "warning_count": 0,
+      "checks_triggered": [],
+      "hard_errors": [],
+      "warnings": [],
+      "note": ""
+    },
+    {
+      "task": "data-hall-mep-routing-offset",
+      "discipline": "Mechanical / MEP",
+      "manifest_reward": 0.0,
+      "manifest_ended": "ok",
+      "trajectory_steps": 160,
+      "file_count": 1,
+      "file_types": [
+        ".py"
+      ],
+      "zip_inner_types": [],
+      "audit_status": "PASS",
+      "hard_error_count": 0,
+      "warning_count": 0,
+      "checks_triggered": [],
+      "hard_errors": [],
+      "warnings": [],
+      "note": ""
+    },
+    {
+      "task": "division-26-specifications",
+      "discipline": "Electrical / DER / Utility",
+      "manifest_reward": 0.34937,
+      "manifest_ended": "ok",
+      "trajectory_steps": 137,
+      "file_count": 1,
+      "file_types": [
+        ".zip"
+      ],
+      "zip_inner_types": [
+        ".docx",
+        ".xlsx"
+      ],
+      "audit_status": "PASS",
+      "hard_error_count": 0,
+      "warning_count": 0,
+      "checks_triggered": [
+        "zip_check"
+      ],
+      "hard_errors": [],
+      "warnings": [],
+      "note": ""
+    },
+    {
+      "task": "emergency-spillway-check",
+      "discipline": "Civil / Site / BIM",
+      "manifest_reward": 0.621622,
+      "manifest_ended": "ok",
+      "trajectory_steps": 68,
+      "file_count": 1,
+      "file_types": [
+        ".docx"
+      ],
+      "zip_inner_types": [],
+      "audit_status": "PASS",
+      "hard_error_count": 0,
+      "warning_count": 0,
+      "checks_triggered": [
+        "docx_valid"
+      ],
+      "hard_errors": [],
+      "warnings": [],
+      "note": ""
+    },
+    {
+      "task": "engineers-estimate-check",
+      "discipline": "Civil / Site / BIM",
+      "manifest_reward": 0.543478,
+      "manifest_ended": "ok",
+      "trajectory_steps": 39,
+      "file_count": 1,
+      "file_types": [
+        ".docx"
+      ],
+      "zip_inner_types": [],
+      "audit_status": "PASS",
+      "hard_error_count": 0,
+      "warning_count": 0,
+      "checks_triggered": [
+        "docx_valid"
+      ],
+      "hard_errors": [],
+      "warnings": [],
+      "note": ""
+    },
+    {
+      "task": "eor-review-corrections",
+      "discipline": "Structural / Construction",
+      "manifest_reward": 0.301961,
+      "manifest_ended": "ok",
+      "trajectory_steps": 125,
+      "file_count": 1,
+      "file_types": [
+        ".zip"
+      ],
+      "zip_inner_types": [
+        ".csv",
+        ".md",
+        ".xlsx"
+      ],
+      "audit_status": "PASS",
+      "hard_error_count": 0,
+      "warning_count": 0,
+      "checks_triggered": [
+        "zip_check"
+      ],
+      "hard_errors": [],
+      "warnings": [],
+      "note": ""
+    },
+    {
+      "task": "fill-compaction-acceptance",
+      "discipline": "Civil / Site / BIM",
+      "manifest_reward": 0.675926,
+      "manifest_ended": "ok",
+      "trajectory_steps": 58,
+      "file_count": 3,
+      "file_types": [
+        ".docx",
+        ".xlsx"
+      ],
+      "zip_inner_types": [],
+      "audit_status": "PASS",
+      "hard_error_count": 0,
+      "warning_count": 0,
+      "checks_triggered": [
+        "docx_valid",
+        "xlsx_valid"
+      ],
+      "hard_errors": [],
+      "warnings": [],
+      "note": ""
+    },
+    {
+      "task": "fire-solve-convergence",
+      "discipline": "Fire / CFD",
+      "manifest_reward": 0.635659,
+      "manifest_ended": "ok",
+      "trajectory_steps": 65,
+      "file_count": 2,
+      "file_types": [
+        ".docx",
+        ".eml"
+      ],
+      "zip_inner_types": [],
+      "audit_status": "PASS",
+      "hard_error_count": 0,
+      "warning_count": 0,
+      "checks_triggered": [
+        "docx_valid"
+      ],
+      "hard_errors": [],
+      "warnings": [],
+      "note": ""
+    },
+    {
+      "task": "fire-test-validation-memo",
+      "discipline": "Fire / CFD",
+      "manifest_reward": 0.807692,
+      "manifest_ended": "ok",
+      "trajectory_steps": 65,
+      "file_count": 1,
+      "file_types": [
+        ".docx"
+      ],
+      "zip_inner_types": [],
+      "audit_status": "PASS",
+      "hard_error_count": 0,
+      "warning_count": 0,
+      "checks_triggered": [
+        "docx_valid"
+      ],
+      "hard_errors": [],
+      "warnings": [],
+      "note": ""
+    },
+    {
+      "task": "footing-settlement-verification",
+      "discipline": "Civil / Site / BIM",
+      "manifest_reward": 0.532258,
+      "manifest_ended": "ok",
+      "trajectory_steps": 66,
+      "file_count": 2,
+      "file_types": [
+        ".docx"
+      ],
+      "zip_inner_types": [],
+      "audit_status": "PASS",
+      "hard_error_count": 0,
+      "warning_count": 0,
+      "checks_triggered": [
+        "docx_valid"
+      ],
+      "hard_errors": [],
+      "warnings": [],
+      "note": ""
+    },
+    {
+      "task": "foundation-strategy",
+      "discipline": "Structural / Construction",
+      "manifest_reward": 0.0,
+      "manifest_ended": "ok",
+      "trajectory_steps": 73,
+      "file_count": 0,
+      "file_types": [],
+      "zip_inner_types": [],
+      "audit_status": "NO_FILES",
+      "hard_error_count": 0,
+      "warning_count": 0,
+      "checks_triggered": [],
+      "hard_errors": [],
+      "warnings": [],
+      "note": "No deliverable written (`manifest files={}`). Ran 73 steps (mostly `opt.py`/`campus.py` sweeps), stopping mid-command at step 72 without checkpointing `output/submission.zip`. Addressed by Rule 6."
+    },
+    {
+      "task": "frame-extension-method",
+      "discipline": "Structural / Construction",
+      "manifest_reward": 0.8063,
+      "manifest_ended": "ok",
+      "trajectory_steps": 81,
+      "file_count": 1,
+      "file_types": [
+        ".zip"
+      ],
+      "zip_inner_types": [
+        ".csv",
+        ".json",
+        ".md"
+      ],
+      "audit_status": "PASS",
+      "hard_error_count": 0,
+      "warning_count": 0,
+      "checks_triggered": [
+        "zip_check"
+      ],
+      "hard_errors": [],
+      "warnings": [],
+      "note": ""
+    },
+    {
+      "task": "heat-rejection-life-cycle-cost",
+      "discipline": "Mechanical / MEP",
+      "manifest_reward": 0.692462,
+      "manifest_ended": "ok",
+      "trajectory_steps": 115,
+      "file_count": 1,
+      "file_types": [
+        ".zip"
+      ],
+      "zip_inner_types": [
+        ".csv",
+        ".dxf",
+        ".md",
+        ".xlsx"
+      ],
+      "audit_status": "PASS",
+      "hard_error_count": 0,
+      "warning_count": 0,
+      "checks_triggered": [
+        "zip_check"
+      ],
+      "hard_errors": [],
+      "warnings": [],
+      "note": ""
+    },
+    {
+      "task": "landscape-sheet-revision",
+      "discipline": "Civil / Site / BIM",
+      "manifest_reward": 0.857143,
+      "manifest_ended": "ok",
+      "trajectory_steps": 60,
+      "file_count": 1,
+      "file_types": [
+        ".docx"
+      ],
+      "zip_inner_types": [],
+      "audit_status": "PASS",
+      "hard_error_count": 0,
+      "warning_count": 0,
+      "checks_triggered": [
+        "docx_valid"
+      ],
+      "hard_errors": [],
+      "warnings": [],
+      "note": ""
+    },
+    {
+      "task": "les-mesh-resolution",
+      "discipline": "Fire / CFD",
+      "manifest_reward": 0.536585,
+      "manifest_ended": "ok",
+      "trajectory_steps": 41,
+      "file_count": 1,
+      "file_types": [
+        ".docx"
+      ],
+      "zip_inner_types": [],
+      "audit_status": "PASS",
+      "hard_error_count": 0,
+      "warning_count": 0,
+      "checks_triggered": [
+        "docx_valid"
+      ],
+      "hard_errors": [],
+      "warnings": [],
+      "note": ""
+    },
+    {
+      "task": "lv-cable-sizing",
+      "discipline": "Electrical / DER / Utility",
+      "manifest_reward": 0.906575,
+      "manifest_ended": "ok",
+      "trajectory_steps": 76,
+      "file_count": 1,
+      "file_types": [
+        ".zip"
+      ],
+      "zip_inner_types": [
+        ".csv",
+        ".dxf",
+        ".md",
+        ".xlsx"
+      ],
+      "audit_status": "PASS",
+      "hard_error_count": 0,
+      "warning_count": 0,
+      "checks_triggered": [
+        "zip_check"
+      ],
+      "hard_errors": [],
+      "warnings": [],
+      "note": ""
+    },
+    {
+      "task": "mv-conveyance-study",
+      "discipline": "Electrical / DER / Utility",
+      "manifest_reward": 0.353437,
+      "manifest_ended": "ok",
+      "trajectory_steps": 90,
+      "file_count": 1,
+      "file_types": [
+        ".zip"
+      ],
+      "zip_inner_types": [
+        ".md",
+        ".xlsx"
+      ],
+      "audit_status": "PASS",
+      "hard_error_count": 0,
+      "warning_count": 0,
+      "checks_triggered": [
+        "zip_check"
+      ],
+      "hard_errors": [],
+      "warnings": [],
+      "note": ""
+    },
+    {
+      "task": "permission-to-operate-memo",
+      "discipline": "Electrical / DER / Utility",
+      "manifest_reward": 0.909091,
+      "manifest_ended": "ok",
+      "trajectory_steps": 90,
+      "file_count": 3,
+      "file_types": [
+        ".docx",
+        ".log",
+        ".txt"
+      ],
+      "zip_inner_types": [],
+      "audit_status": "PASS",
+      "hard_error_count": 0,
+      "warning_count": 0,
+      "checks_triggered": [
+        "docx_valid"
+      ],
+      "hard_errors": [],
+      "warnings": [],
+      "note": ""
+    },
+    {
+      "task": "pre-application-capacity-response",
+      "discipline": "Electrical / DER / Utility",
+      "manifest_reward": 0.230769,
+      "manifest_ended": "ok",
+      "trajectory_steps": 91,
+      "file_count": 3,
+      "file_types": [
+        ".docx",
+        ".log",
+        ".txt"
+      ],
+      "zip_inner_types": [],
+      "audit_status": "PASS",
+      "hard_error_count": 0,
+      "warning_count": 0,
+      "checks_triggered": [
+        "docx_valid"
+      ],
+      "hard_errors": [],
+      "warnings": [],
+      "note": ""
+    },
+    {
+      "task": "roof-deck-design",
+      "discipline": "Structural / Construction",
+      "manifest_reward": 0.285714,
+      "manifest_ended": "ok",
+      "trajectory_steps": 97,
+      "file_count": 1,
+      "file_types": [
+        ".zip"
+      ],
+      "zip_inner_types": [
+        ".dxf",
+        ".md",
+        ".xlsx"
+      ],
+      "audit_status": "PASS",
+      "hard_error_count": 0,
+      "warning_count": 0,
+      "checks_triggered": [
+        "zip_check"
+      ],
+      "hard_errors": [],
+      "warnings": [],
+      "note": ""
+    },
+    {
+      "task": "seismic-diaphragm-shear",
+      "discipline": "Structural / Construction",
+      "manifest_reward": 0.315966,
+      "manifest_ended": "ok",
+      "trajectory_steps": 94,
+      "file_count": 1,
+      "file_types": [
+        ".zip"
+      ],
+      "zip_inner_types": [
+        ".dxf",
+        ".json",
+        ".md",
+        ".xlsx"
+      ],
+      "audit_status": "PASS",
+      "hard_error_count": 0,
+      "warning_count": 0,
+      "checks_triggered": [
+        "zip_check"
+      ],
+      "hard_errors": [],
+      "warnings": [],
+      "note": ""
+    },
+    {
+      "task": "shoring-design-verification",
+      "discipline": "Civil / Site / BIM",
+      "manifest_reward": 0.516393,
+      "manifest_ended": "ok",
+      "trajectory_steps": 69,
+      "file_count": 3,
+      "file_types": [
+        ".docx",
+        ".pdf"
+      ],
+      "zip_inner_types": [],
+      "audit_status": "PASS",
+      "hard_error_count": 0,
+      "warning_count": 0,
+      "checks_triggered": [
+        "docx_valid"
+      ],
+      "hard_errors": [],
+      "warnings": [],
+      "note": ""
+    },
+    {
+      "task": "solar-supplemental-review",
+      "discipline": "Electrical / DER / Utility",
+      "manifest_reward": 0.207792,
+      "manifest_ended": "ok",
+      "trajectory_steps": 54,
+      "file_count": 1,
+      "file_types": [
+        ".docx"
+      ],
+      "zip_inner_types": [],
+      "audit_status": "PASS",
+      "hard_error_count": 0,
+      "warning_count": 0,
+      "checks_triggered": [
+        "docx_valid"
+      ],
+      "hard_errors": [],
+      "warnings": [],
+      "note": ""
+    },
+    {
+      "task": "solar-witness-test-package",
+      "discipline": "Electrical / DER / Utility",
+      "manifest_reward": 0.0,
+      "manifest_ended": "ok",
+      "trajectory_steps": 22,
+      "file_count": 0,
+      "file_types": [],
+      "zip_inner_types": [],
+      "audit_status": "NO_FILES",
+      "hard_error_count": 0,
+      "warning_count": 0,
+      "checks_triggered": [],
+      "hard_errors": [],
+      "warnings": [],
+      "note": "No deliverable written (`manifest files={}`). Ran 22 steps; probed local ports/creds and hit OpenProject REST `Unauthenticated` at step 21 instead of using MCP tools. Addressed by Rule 5."
+    },
+    {
+      "task": "wind-diaphragm-shear",
+      "discipline": "Structural / Construction",
+      "manifest_reward": 0.315873,
+      "manifest_ended": "ok",
+      "trajectory_steps": 111,
+      "file_count": 1,
+      "file_types": [
+        ".zip"
+      ],
+      "zip_inner_types": [
+        ".dxf",
+        ".md",
+        ".pdf",
+        ".xlsx"
+      ],
+      "audit_status": "PASS",
+      "hard_error_count": 0,
+      "warning_count": 0,
+      "checks_triggered": [
+        "zip_check"
+      ],
+      "hard_errors": [],
+      "warnings": [],
+      "note": ""
+    }
+  ]
+}
