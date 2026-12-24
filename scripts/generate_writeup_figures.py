@@ -152,14 +152,35 @@ def _dashed_line(
         pos += d_len + g_len
 
 
+# Output canvas dimensions (16:10) with balanced white margins so Kaggle's
+# Media Gallery preview crop shows 100% of every figure without clipping.
+CANVAS_WH: Tuple[int, int] = (3600, 2250)
+CANVAS_MARGIN_X = 120
+CANVAS_MARGIN_Y = 120
+
+
 def _save_300dpi(img: Image.Image, out_path: Path, logical_wh: Tuple[int, int]) -> None:
     if (ARTIFACTS_DIR.resolve()) in out_path.resolve().parents:
         raise RuntimeError(f"Refusing to write inside artifacts/: {out_path}")
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    # Downsample slightly for clean crisp edges while maintaining 300-DPI print resolution
-    final_img = img.resize(logical_wh, Image.Resampling.LANCZOS)
-    final_img.save(out_path, format="PNG", dpi=(300, 300), optimize=True)
-    print(f"Saved {out_path.relative_to(REPO_ROOT)} ({logical_wh[0]}x{logical_wh[1]} px @ 300 DPI)")
+    canvas_w, canvas_h = CANVAS_WH
+    max_w = canvas_w - 2 * CANVAS_MARGIN_X
+    max_h = canvas_h - 2 * CANVAS_MARGIN_Y
+    src_w, src_h = logical_wh
+    scale = min(max_w / src_w, max_h / src_h)
+    fit_w = int(round(src_w * scale))
+    fit_h = int(round(src_h * scale))
+    # Downsample directly from the supersampled buffer for crisp anti-aliased edges
+    resized = img.resize((fit_w, fit_h), Image.Resampling.LANCZOS)
+    canvas = Image.new("RGB", CANVAS_WH, BG)
+    offset_x = (canvas_w - fit_w) // 2
+    offset_y = (canvas_h - fit_h) // 2
+    canvas.paste(resized, (offset_x, offset_y))
+    canvas.save(out_path, format="PNG", dpi=(300, 300), optimize=True)
+    print(
+        f"Saved {out_path.relative_to(REPO_ROOT)} "
+        f"({canvas_w}x{canvas_h} px @ 300 DPI; content {fit_w}x{fit_h}, margins L/R={offset_x}px T/B={offset_y}px)"
+    )
 
 
 # ============================================================================
