@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "generated_at_utc": "2026-12-24T04:36:10Z",
-  "repo_commit": "f5aaf18",
+  "generated_at_utc": "2026-12-25T15:19:43Z",
+  "repo_commit": "ba5666d",
   "verifier_loader": "v8.0 dynamic loader (importlib.util.spec_from_file_location('kv', 'ple_physics_verifier.py'))",
   "audit_mode": "audit_deliverable_files (IFC strict_mode='auto')",
   "manifest_harness_commit": "6ab05b9f5f256b4ce148c20498b255712fdfbf26",
