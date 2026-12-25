@@ -1,0 +1,70 @@
+{
+  "submission": "kavach-ple-verifier-v1",
+  "model": "gemini/gemini-3.5-flash-lite",
+  "score": 0.05787,
+  "complete": true,
+  "unmeasured": [],
+  "judge_model": "gemini-3.5-flash-lite",
+  "date": "2026-12-25T13:47:31Z",
+  "submission_dir": "/mnt/c/Users/CHANDAN/.gemini/antigravity/scratch/ple-workspace/ple-submission-gemini",
+  "model_base_url": null,
+  "no_export": true,
+  "tasks_repo": "google/physical-engineerings-last-exam",
+  "tasks_revision": "a10b6d1b56534e2b029615b9df903e13d0a20ad7",
+  "tasks": [
+    {
+      "id": "data-center-site-model",
+      "score": 0.0,
+      "reward": 0.0,
+      "measured": true,
+      "status": "ok",
+      "kind": "ok",
+      "seconds": 324,
+      "trial": "attempt1/jobs/dev/data-center-site-model__y6k8VAq",
+      "tokens": {
+        "input": 1039964,
+        "cache": 804748,
+        "output": 19765
+      },
+      "graded_by": "",
+      "artifact": "",
+      "claimed": null
+    },
+    {
+      "id": "foundation-strategy",
+      "score": 0.1125,
+      "reward": 0.1125,
+      "measured": true,
+      "status": "ok",
+      "kind": "ok",
+      "seconds": 438,
+      "trial": "attempt1/jobs/dev/foundation-strategy__BDkEXAM",
+      "tokens": {
+        "input": 1686628,
+        "cache": 1454222,
+        "output": 24702
+      },
+      "graded_by": "",
+      "artifact": "",
+      "claimed": null
+    },
+    {
+      "id": "cooling-water-flush-plan",
+      "score": 0.061111,
+      "reward": 0.061111,
+      "measured": true,
+      "status": "ok",
+      "kind": "ok",
+      "seconds": 995,
+      "trial": "attempt1/jobs/dev/cooling-water-flush-plan__3GqqSM5",
+      "tokens": {
+        "input": 3875218,
+        "cache": 3004634,
+        "output": 126960
+      },
+      "graded_by": "",
+      "artifact": "",
+      "claimed": null
+    }
+  ]
+}
