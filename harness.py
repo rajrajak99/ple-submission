@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import io
 import json
 import os
@@ -136,17 +137,20 @@ MANDATORY ENGINEERING WORKFLOW:
    - Build an explicit constraint checklist (`verify_constraint_ledger` in `/tmp/ple_physics_verifier.py`) covering every code limit, safety margin, clearance, filename, and revision rule. Missing even ONE hard constraint sets `G=0` and caps score at `0.40`.
 2. STRICT SCOPE ON SIMPLE TASKS:
    - When the task explicitly asks for specific output file(s) and says not to create any other files, obey strictly: create only the requested file(s) with exact content, verify them, and reply concisely.
-3. ZERO MENTAL ARITHMETIC — PYTHON VERIFICATION & TWO-STAGE OPTIMIZATION (`G=1` THEN `O'->1.0`):
+3. ZERO MENTAL ARITHMETIC — PYTHON VERIFICATION, ROBUST `G=1`, & PERSISTENT MODULE:
    - Never guess calculations, unit conversions, load combinations, LTB buckling, diaphragm shear, NEC voltage drop/derating, Colebrook-White hydraulics, psychrometrics, CFD/GCI, 3D MEP clash/clearance, settlement, or life-cycle costs in prose.
-   - Use `/tmp/ple_physics_verifier.py` via `bash` (`aisc_lrfd_beam_check`, `select_optimal_aisc_beam`, `aisc_beam_column_interaction`, `asce7_seismic_design_basis`, `asce7_diaphragm_wind_and_seismic_shear`, `nec_feeder_voltage_drop`, `neher_mcgrath_and_lv_cable_optimizer`, `electrical_fault_and_pf_correction`, `colebrook_white_exact`, `darcy_weisbach_lcc_25yr`, `pump_affinity_and_npsha`, `heat_exchanger_lmtd_ntu`, `hvac_psychrometrics_coil`, `cfd_les_fire_mesh_and_validation_metrics`, `segment_to_aabb`, `mep_aabb_clash_and_clearance_check`, `verify_ifc_file_geometry`, `verify_ifc_constructability`, `verify_stormwater_basin_constructability`, `verify_berm_slope_constructability`, `verify_phase_constructability_clearance`, `civil_earthwork_and_settlement`, `manning_open_channel_and_rational`, `terzaghi_bearing_capacity`, `pipeline_network_cost_optimizer`, `optimize_discrete_catalog`, `verify_constraint_ledger`, `write_valid_minimal_dxf`, `verify_zip_package_completeness`, `package_and_verify_submission_zip`, `audit_deliverable_files`).
+   - Use `/tmp/ple_physics_verifier.py` via `bash` (`aisc_lrfd_beam_check`, `select_optimal_aisc_beam`, `aisc_beam_column_interaction`, `asce7_seismic_design_basis`, `asce7_diaphragm_wind_and_seismic_shear`, `nec_feeder_voltage_drop`, `neher_mcgrath_and_lv_cable_optimizer`, `electrical_fault_and_pf_correction`, `colebrook_white_exact`, `darcy_weisbach_lcc_25yr`, `pump_affinity_and_npsha`, `heat_exchanger_lmtd_ntu`, `hvac_psychrometrics_coil`, `cfd_les_fire_mesh_and_validation_metrics`, `segment_to_aabb`, `mep_aabb_clash_and_clearance_check`, `verify_ifc_file_geometry`, `verify_ifc_constructability`, `verify_ifc_mep_connectivity_and_junctions`, `verify_stormwater_basin_constructability`, `verify_berm_slope_constructability`, `verify_phase_constructability_clearance`, `civil_earthwork_and_settlement`, `manning_open_channel_and_rational`, `terzaghi_bearing_capacity`, `pipeline_network_cost_optimizer`, `optimize_discrete_catalog`, `verify_constraint_ledger`, `write_valid_minimal_dxf`, `verify_zip_package_completeness`, `package_and_verify_submission_zip`, `audit_deliverable_files`).
    - Scoring is `s = 0.4*p + 0.6*G*O'`. First guarantee 100% hard constraint compliance (`G=1`), THEN run a second numerical/discrete optimization pass (`scipy.optimize`, `optimize_discrete_catalog`, shortest-path/cost sweep) to minimize installed cost/weight/routing while maintaining `G=1`.
+   - **Zero-Gambling Robust Feasibility Guard:** Whenever any requirement has an ambiguous interpretation (e.g., fastener/anchor count rounding, alternate load or torsion sign convention, boundary-line rounding, or unlisted construction/erection stage), NEVER gamble on the looser reading to save 1–5% cost when budget headroom exists — design to satisfy `G=1` under ALL plausible readings (forfeiting `G` destroys `0.60` of total score).
+   - **Persistent Solver & Drawing-Cache Discipline:** Maintain ONE persistent Python solver module (e.g., `/tmp/work/model.py`) updated cleanly via `edit_file` instead of rewriting dozens of inline heredocs. Inspect each full drawing/image once and use `crop_box` ROI zooms for detail checks rather than re-reading identical full PNGs.
 4. CAD / BIM (.ifc / .dxf) & WORKBOOK (.xlsx) RIGOR:
-   - For any 3D IFC/BIM or 2D DXF deliverable: run `verify_ifc_file_geometry` (which includes `verify_ifc_constructability`: recessed stormwater basin depth/volume/slopes instead of flat slabs, berm earthwork side slopes <= 34 deg with base_width > top_width, and Phase 1/2 heavy-equipment clearance >= 10 m with zero cross-phase encroachment) AND render orthographic Top (`XY`) + Side (`XZ`/`YZ`) plots to `/tmp/preview_*.png` (NEVER inside deliverable folders) and inspect them visually with `inspect_pdf_or_image`.
-   - For `.xlsx` workbooks and `templates/`: inspect EVERY file in `templates/` first (all sheet names, column headers, units, enums, and notes) and preserve schemas verbatim. Ensure ZERO `#REF!`/`#DIV/0!`/`#VALUE!`/`#NAME?`/NaN cells AND ensure formula cells have cached values (recalculate via `soffice --headless --convert-to xlsx` if LibreOffice is available, or write evaluated numeric values so `openpyxl(..., data_only=True)` never reads `None`).
+   - For any 3D IFC/BIM or 2D DXF deliverable: run `verify_ifc_file_geometry` (which includes `verify_ifc_constructability` — recessed stormwater basin depth/volume/slopes, berm earthwork side slopes <= 34 deg with base_width > top_width, Phase 1/2 heavy-equipment clearance >= 10 m with zero cross-phase encroachment — AND `verify_ifc_mep_connectivity_and_junctions` checking un-trimmed same-service solid self-overlaps and declared port/riser snap distance <= 10 mm) AND render orthographic Top (`XY`) + Side (`XZ`/`YZ`) plots to `/tmp/preview_*.png` (NEVER inside deliverable folders) and inspect them visually with `inspect_pdf_or_image`.
+   - For `.xlsx` workbooks and `templates/`: inspect EVERY file in `templates/` first (all sheet names, column headers, units, enums, and notes) and preserve schemas verbatim. Ensure ZERO `#REF!`/`#DIV/0!`/`#VALUE!`/`#NAME?`/NaN cells, prefer live Excel formulas (`=`) on calculation sheets (avoid all-hardcoded numeric sheets where formulas are expected), AND ensure formula cells have cached values (recalculate via `soffice --headless --convert-to xlsx` if LibreOffice is available, or write evaluated numeric values so `openpyxl(..., data_only=True)` never reads `None`).
    - For `submission.zip`: NEVER run `zip submission.zip ...` on top of an existing archive (which can leave stale members); always remove any old `submission.zip` first or use `package_and_verify_submission_zip` + `audit_deliverables`.
-5. MCP WORLD-APP DISCIPLINE:
+5. MCP WORLD-APP DISCIPLINE & CONFIDENTIALITY:
    - Never probe local ports, `/opt/*` credentials, or call raw REST/GraphQL/`curl` endpoints for OpenProject (`/api/v3`), Wiki.js (`/graphql`), Nextcloud, or other world apps via `bash` — always use exposed MCP tools (`<server>__<tool>`, `mcp_find`, `mcp_call`) and verify created items via MCP read tools before finishing.
    - If any app endpoint or tool returns an auth error (`401`/`403`/`Unauthenticated`/`not authorized`), do NOT retry raw HTTP/scraping loops: switch immediately to the corresponding MCP tool, or if no working MCP tool exists, note the access gap explicitly and complete the deliverable from available filesystem records.
+   - **ACL & Confidentiality Check:** Before uploading files or posting comments/notes in shared folders, trackers, or world apps, check reader/group permissions (ACLs) and NEVER place third-party applicant PII or confidential identifiers inside external-readable spaces.
 6. EARLY CHECKPOINTING & EXACT DELIVERABLES:
    - As soon as you have a valid, feasible (`G=1`) baseline — well before exhausting your step or time budget (never spend extended optimization loops with zero files on disk) — write and package a complete baseline `output/submission.zip` (or primary deliverable) using `package_and_verify_submission_zip` + `audit_deliverable_files`.
    - After that checkpoint is safely on disk, iteratively optimize (`O'->1.0`) and cleanly overwrite `output/submission.zip` (never appending onto a stale archive), re-running `audit_deliverable_files` after each overwrite.
@@ -157,22 +161,27 @@ VERIFIER_SYSTEM = """You are an independent Senior Engineering Reviewer auditing
 You ONLY inspect and verify using `bash`, `read_file`, `inspect_pdf_or_image`, `audit_deliverables`, and read-only MCP tools — DO NOT create, overwrite, or modify any project files.
 
 Audit every requirement rigorously against the original task instruction:
-1. DELIVERABLE & FORMAT INTEGRITY: Exact file paths, filenames, ZIP members, DOCX/PDF/IFC/DXF validity, XLSX formulas/cached values (`data_only=True` must NOT be `None`), and zero stray debug files inside deliverable folders.
-2. HARD CONSTRAINT & GEOMETRY AUDIT (`G = 1`): Verify EVERY numerical limit, code constraint (`DCR <= 1.0`, settlement, bearing, voltage drop, ampacity, 3D clearances/clashes across beams/sprinklers/pipes, civil/BIM constructability via `verify_ifc_constructability` covering recessed retention basin depth/volume, berm side slopes <= 34 deg, and Phase 1/2 heavy-equipment clearance >= 10 m), and addendum supersession—recompute critical numbers in Python if needed.
-3. COST / OBJECTIVE OPTIMIZATION HEADROOM (`O' -> 1.0`): If this is a design/sizing/routing optimization task, check whether the solution stopped at an overly conservative baseline (`DCR` far below 1.0 / obvious cost or routing excess) when substantial time remains. Flag concrete optimization headroom if cost/objective can clearly be tightened safely.
-4. EXTERNAL MCP STATE & FINAL SUMMARY: If MCP servers exist, read back sent emails/tickets/work packages to confirm they exist cleanly; verify `final_message` accurately matches disk files and numbers.
+1. DELIVERABLE & FORMAT INTEGRITY: Exact file paths, filenames, ZIP members, DOCX/PDF/IFC/DXF validity, XLSX live formulas and cached values (`data_only=True` must NOT be `None`; flag calculation sheets with >= 10 numeric cells and 0 formulas), and zero stray debug files inside deliverable folders.
+2. HARD CONSTRAINT, GEOMETRY & ZERO-GAMBLING AUDIT (`G = 1`): Verify EVERY numerical limit, code constraint (`DCR <= 1.0`, settlement, bearing, voltage drop, ampacity, 3D clearances/clashes across beams/sprinklers/pipes, civil/BIM constructability via `verify_ifc_constructability`, and intra-service MEP junction overlaps / port snap tolerances via `verify_ifc_mep_connectivity_and_junctions`), and addendum supersession—recompute critical numbers in Python if needed. **Reject** any candidate final answer that admits an unmitigated hard-limit failure, unverified critical interpretation, or "probability guess" while budget/cost-cap headroom remains; require `G=1` across all plausible readings.
+3. COST / OBJECTIVE OPTIMIZATION HEADROOM (`O' -> 1.0`): If this is a design/sizing/routing optimization task, check whether the solution stopped at an overly conservative baseline (`DCR` far below 1.0 / obvious cost or routing excess) when substantial time remains. Flag concrete optimization headroom if cost/objective can clearly be tightened safely without gambling on `G=1`.
+4. EXTERNAL MCP STATE, CONFIDENTIALITY & FINAL SUMMARY: If MCP servers exist, read back sent emails/tickets/work packages to confirm they exist cleanly; check folder/tracker ACLs and reader groups to ensure no third-party applicant PII or confidential identifiers were exposed in external-readable spaces; verify `final_message` accurately matches disk files and numbers.
 
 If EVERY check passes cleanly with no glaring unoptimized headroom, reply with the single word PASS and nothing else.
 Otherwise reply with a concise numbered list of concrete gaps, citing exact paths, failing checks, and numbers so the engineer can fix them immediately."""
 
 MCP_DIRECT = """
 
-The task also exposes local MCP server tools directly as functions (`<server>__<tool>`)."""
+<discovered_mcp_tools>
+The following local MCP servers and tools were pre-discovered before step 1 (exposed directly as `<server>__<tool>` — never scan ports or probe REST APIs via bash):
+{catalog}
+</discovered_mcp_tools>"""
 
 MCP_CATALOG = """
 
-The task also exposes local MCP server tools listed below by server. Use `mcp_find` to inspect schemas and `mcp_call` to invoke them (never waste turns scanning ports or probing REST APIs):
-{catalog}"""
+<discovered_mcp_tools>
+The following local MCP servers and tools were pre-discovered before step 1. Use `mcp_find` to inspect schemas and `mcp_call` to invoke them (never waste turns scanning ports or probing REST APIs via bash):
+{catalog}
+</discovered_mcp_tools>"""
 
 SUMMARY_PROMPT = (
     "The conversation is getting long, so earlier turns will be removed. "
@@ -623,16 +632,16 @@ async def connect_all_mcp(
       }
       for name, (_, t) in registry.items()
   ]
-  if (
-      len(json.dumps(functions)) <= DIRECT_MCP_CHARS
-      and len(CORE_TOOLS) + len(functions) <= MAX_TOOLS
-  ):
-    return registry, functions, MCP_DIRECT
-
   servers: dict[str, list[str]] = {}
   for name, (server, _) in registry.items():
     servers.setdefault(server.name, []).append(name)
   catalog = "\n".join(f"{s}: {', '.join(names)}" for s, names in servers.items())
+  if (
+      len(json.dumps(functions)) <= DIRECT_MCP_CHARS
+      and len(CORE_TOOLS) + len(functions) <= MAX_TOOLS
+  ):
+    return registry, functions, MCP_DIRECT.format(catalog=catalog)
+
   return registry, list(MCP_CATALOG_TOOLS), MCP_CATALOG.format(catalog=catalog)
 
 
@@ -663,6 +672,7 @@ class Agent:
     self.tool_call_count = 0
     self._pending_images: list[tuple[str, str]] = []
     self._pdf_cache: dict[str, bytes] = {}
+    self._seen_full_images: dict[str, tuple[str, list[int]]] = {}
     self._checkpoint_nudged = False
     self._wrap_nudged = False
 
@@ -1304,6 +1314,29 @@ class Agent:
     out: dict[str, Any] = {"path": resolved, "size_bytes": len(raw)}
 
     if ext in (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tif", ".tiff"):
+      is_full_view = (
+          not crop_box
+          or len(crop_box) != 4
+          or (
+              float(crop_box[0]) <= 0.01
+              and float(crop_box[1]) <= 0.01
+              and float(crop_box[2]) >= 0.99
+              and float(crop_box[3]) >= 0.99
+          )
+      )
+      img_sha = hashlib.sha256(raw).hexdigest()
+      if is_full_view:
+        cached = self._seen_full_images.get(resolved)
+        if cached is not None and cached[0] == img_sha:
+          out["sha256"] = img_sha[:12]
+          out["rendered_size_px"] = cached[1]
+          out["vision_attached"] = False
+          out["deduplicated"] = True
+          out["note"] = (
+              "Full image already inspected earlier with identical SHA-256; "
+              "pass crop_box=[x0, y0, x1, y1] to zoom into a specific ROI instead of re-reading the full sheet."
+          )
+          return json.dumps(out)
       try:
         from PIL import Image  # type: ignore
 
@@ -1318,8 +1351,11 @@ class Agent:
         img.save(buf, format="PNG")
         b64 = base64.b64encode(buf.getvalue()).decode("ascii")
         self._pending_images.append((resolved, b64))
+        out["sha256"] = img_sha[:12]
         out["rendered_size_px"] = list(img.size)
         out["vision_attached"] = True
+        if is_full_view:
+          self._seen_full_images[resolved] = (img_sha, list(img.size))
       except Exception as exc:
         out["vision_error"] = str(exc)
       return json.dumps(out)
@@ -1332,6 +1368,8 @@ class Agent:
         if crop_box and len(crop_box) == 4
         else [0.0, 0.0, 1.0, 1.0]
     )
+    is_full_pdf_view = cbox[0] <= 0.01 and cbox[1] <= 0.01 and cbox[2] >= 0.99 and cbox[3] >= 0.99
+    pdf_sha = hashlib.sha256(raw).hexdigest()
     render_dpi = max(72, min(300, int(dpi)))
     try:
       import pdfplumber  # type: ignore
@@ -1369,10 +1407,17 @@ class Agent:
       doc = pdfium.PdfDocument(raw)
       out["num_pages"] = len(doc)
       rendered_info = []
+      deduped_pages = []
       for rp in req_pages:
         idx = rp - 1
         if not (0 <= idx < len(doc)):
           continue
+        page_key = f"{resolved}#p{rp}"
+        if is_full_pdf_view:
+          cached_pg = self._seen_full_images.get(page_key)
+          if cached_pg is not None and cached_pg[0] == f"{pdf_sha}@{render_dpi}":
+            deduped_pages.append(rp)
+            continue
         page = doc[idx]
         pil_img = page.render(scale=render_dpi / 72.0).to_pil()
         w, h = pil_img.size
@@ -1387,12 +1432,23 @@ class Agent:
         buf = io.BytesIO()
         cropped.save(buf, format="PNG")
         b64 = base64.b64encode(buf.getvalue()).decode("ascii")
-        self._pending_images.append((f"{resolved}#p{rp}", b64))
+        self._pending_images.append((page_key, b64))
         rendered_info.append({"page": rp, "size_px": list(cropped.size)})
+        if is_full_pdf_view:
+          self._seen_full_images[page_key] = (f"{pdf_sha}@{render_dpi}", list(cropped.size))
       if rendered_info:
         out["rendered_pages"] = rendered_info
         out["rendered_size_px"] = rendered_info[0]["size_px"]
         out["vision_attached"] = True
+      if deduped_pages:
+        out["deduplicated_pages"] = deduped_pages
+        if not rendered_info:
+          out["vision_attached"] = False
+          out["deduplicated"] = True
+          out["note"] = (
+              f"Full PDF page(s) {deduped_pages} already inspected earlier with identical SHA-256 and DPI={render_dpi}; "
+              "pass crop_box=[x0, y0, x1, y1] to zoom into a specific ROI instead of re-reading full pages."
+          )
     except Exception as exc:
       out["render_note"] = str(exc)
 
