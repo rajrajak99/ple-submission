@@ -1206,6 +1206,66 @@ def package_and_verify_submission_zip(
     return {"zip_path": abs_zip, "packaged_files": added_files, "zip_check": zip_check, "audit": audit}
 
 
+def _inspect_xlsx_formula_stats_xml(path: str) -> Dict[str, Any]:
+    """Pure-stdlib inspection of XLSX sheet count, formula count, and per-sheet numeric counts."""
+    import xml.etree.ElementTree as ET
+
+    stats: Dict[str, Any] = {"sheet_count": 0, "formula_count": 0, "static_numeric_sheets": []}
+    ns_main = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+    with zipfile.ZipFile(path, "r") as zf:
+        names = set(zf.namelist())
+        sheet_names: List[str] = []
+        if "xl/workbook.xml" in names:
+            try:
+                wb_root = ET.fromstring(zf.read("xl/workbook.xml"))
+                for elem in wb_root.findall(f".//{ns_main}sheet"):
+                    sheet_names.append(str(elem.attrib.get("name") or f"Sheet{len(sheet_names) + 1}"))
+            except Exception:
+                pass
+        sheet_files = sorted(
+            n for n in names if n.startswith("xl/worksheets/sheet") and n.endswith(".xml")
+        )
+        stats["sheet_count"] = max(len(sheet_names), len(sheet_files))
+        for idx, sf in enumerate(sheet_files):
+            sname = sheet_names[idx] if idx < len(sheet_names) else os.path.splitext(os.path.basename(sf))[0]
+            f_cnt = 0
+            n_cnt = 0
+            try:
+                sroot = ET.fromstring(zf.read(sf))
+                for c in sroot.findall(f".//{ns_main}c"):
+                    f_el = c.find(f"{ns_main}f")
+                    if f_el is not None:
+                        f_cnt += 1
+                        continue
+                    ctype = c.attrib.get("t", "n")
+                    if ctype in ("", "n"):
+                        v_el = c.find(f"{ns_main}v")
+                        if v_el is not None and (v_el.text or "").strip() != "":
+                            try:
+                                float(v_el.text.strip())
+                                n_cnt += 1
+                            except ValueError:
+                                pass
+            except Exception:
+                continue
+            stats["formula_count"] += f_cnt
+            if n_cnt >= 10 and f_cnt == 0:
+                stats["static_numeric_sheets"].append((sname, n_cnt))
+    return stats
+
+
+def _build_xlsx_formula_warnings(static_numeric_sheets: List[Tuple[str, int]]) -> List[str]:
+    """Formats non-fatal advisory warnings for sheets with >=10 numeric cells and 0 live formulas."""
+    warnings: List[str] = []
+    for sname, n_cnt in static_numeric_sheets:
+        warnings.append(
+            f"XLSX sheet '{sname}' has {n_cnt} numeric cell(s) and 0 live Excel formulas ('='); "
+            "if this is a calculation sheet, wire real formulas and recalculate via LibreOffice "
+            "(ignore if purely a static input/lookup/register table)."
+        )
+    return warnings
+
+
 def _check_xlsx_xml_fallback(path: str) -> Optional[str]:
     """Pure-stdlib XLSX error-cell check when openpyxl is absent in the task container."""
     err_tokens = {"#REF!", "#DIV/0!", "#VALUE!", "#NAME?", "#N/A"}
@@ -1331,6 +1391,7 @@ def audit_deliverable_files(paths: List[str]) -> Dict[str, Any]:
                         "basin_ok": cc["stormwater_basin"]["ok"],
                         "berm_ok": cc["berm_slope"]["ok"],
                         "phase_clearance_ok": cc["phase_clearance"]["ok"],
+                        "mep_junctions_ok": cc["mep_junctions"]["ok"],
                         "violation_count": len(all_violations),
                         "violations": all_violations,
                         "warning_count": len(cc.get("warnings", [])),
@@ -1352,23 +1413,40 @@ def audit_deliverable_files(paths: List[str]) -> Dict[str, Any]:
                 wb_val = openpyxl.load_workbook(p, data_only=True)
                 bad_cells = []
                 uncached_formulas = []
+                total_formulas = 0
+                static_numeric_sheets: List[Tuple[str, int]] = []
                 for sname in wb.sheetnames:
                     ws = wb[sname]
                     ws_val = wb_val[sname] if sname in wb_val.sheetnames else None
+                    sheet_formulas = 0
+                    sheet_numerics = 0
                     for row in ws.iter_rows(values_only=False):
                         for cell in row:
                             raw_v = cell.value
                             val = str(raw_v or "")
                             if val.upper() in ("#REF!", "#DIV/0!", "#VALUE!", "#NAME?", "#N/A", "NAN"):
                                 bad_cells.append(f"{sname}!{cell.coordinate}={val}")
-                            elif isinstance(raw_v, str) and raw_v.startswith("=") and ws_val is not None:
-                                cached_v = ws_val[cell.coordinate].value
-                                if cached_v is None:
-                                    uncached_formulas.append(f"{sname}!{cell.coordinate}={raw_v}")
-                                elif isinstance(cached_v, str) and cached_v.upper() in (
-                                    "#REF!", "#DIV/0!", "#VALUE!", "#NAME?", "#N/A"
-                                ):
-                                    bad_cells.append(f"{sname}!{cell.coordinate}={cached_v}")
+                            elif isinstance(raw_v, str) and raw_v.startswith("="):
+                                sheet_formulas += 1
+                                total_formulas += 1
+                                if ws_val is not None:
+                                    cached_v = ws_val[cell.coordinate].value
+                                    if cached_v is None:
+                                        uncached_formulas.append(f"{sname}!{cell.coordinate}={raw_v}")
+                                    elif isinstance(cached_v, str) and cached_v.upper() in (
+                                        "#REF!", "#DIV/0!", "#VALUE!", "#NAME?", "#N/A"
+                                    ):
+                                        bad_cells.append(f"{sname}!{cell.coordinate}={cached_v}")
+                            elif isinstance(raw_v, (int, float)) and not isinstance(raw_v, bool):
+                                sheet_numerics += 1
+                    if sheet_numerics >= 10 and sheet_formulas == 0:
+                        static_numeric_sheets.append((sname, sheet_numerics))
+                info["sheet_count"] = len(wb.sheetnames)
+                info["formula_count"] = total_formulas
+                f_warnings = _build_xlsx_formula_warnings(static_numeric_sheets)
+                if f_warnings:
+                    info["warning_count"] = len(f_warnings)
+                    info["warnings"] = f_warnings
                 wb.close()
                 wb_val.close()
                 if bad_cells:
@@ -1390,6 +1468,13 @@ def audit_deliverable_files(paths: List[str]) -> Dict[str, Any]:
                         report["all_passed"] = False
                         info["error"] = err_msg
                     else:
+                        xstats = _inspect_xlsx_formula_stats_xml(p)
+                        info["sheet_count"] = xstats["sheet_count"]
+                        info["formula_count"] = xstats["formula_count"]
+                        f_warnings = _build_xlsx_formula_warnings(xstats["static_numeric_sheets"])
+                        if f_warnings:
+                            info["warning_count"] = len(f_warnings)
+                            info["warnings"] = f_warnings
                         info["xlsx_valid"] = True
                 except Exception as e:
                     report["all_passed"] = False
@@ -1824,6 +1909,16 @@ def _parse_ifc_step_model(ifc_path: str) -> Dict[str, Any]:
             dx = float(parts[3]) / 2.0
             dy = float(parts[4]) / 2.0
             return [(-dx, -dy), (dx, -dy), (dx, dy), (-dx, dy)]
+        elif ptype == "IFCCIRCLEPROFILEDEF":
+            try:
+                r = float(parts[3]) if len(parts) > 3 and parts[3] != "$" else 0.0
+            except ValueError:
+                r = 0.0
+            if r > 0.0:
+                return [
+                    (r * math.cos(2.0 * math.pi * k / 12.0), r * math.sin(2.0 * math.pi * k / 12.0))
+                    for k in range(12)
+                ]
         return []
 
     def extract_solid_faces(rep_item_id: int, parent_xf) -> Tuple[List[List[Tuple[float, float, float]]], str]:
@@ -1851,6 +1946,47 @@ def _parse_ifc_step_model(ifc_path: str) -> Dict[str, Any]:
                 faces.append([bot[i], bot[j], top[j], top[i]])
             # Ensure outward orientation (positive signed volume)
             if _signed_mesh_volume(faces) < 0:
+                faces = [list(reversed(f)) for f in faces]
+            return faces, itype
+        if itype == "IFCSWEPTDISKSOLID":
+            parts = _split_step_args(ia)
+            curve_r = _step_refs(parts[0]) if len(parts) > 0 else []
+            try:
+                radius = float(parts[1]) if len(parts) > 1 and parts[1] != "$" else 0.0
+            except ValueError:
+                radius = 0.0
+            if not curve_r or radius <= 0.0 or curve_r[0] not in ents:
+                return [], itype
+            ctype, ca = ents[curve_r[0]]
+            if ctype != "IFCPOLYLINE":
+                return [], itype
+            cpts = [_apply_transform(parent_xf, get_point(pid)) for pid in _step_refs(ca)]
+            if len(cpts) < 2:
+                return [], itype
+            faces = []
+            for seg_i in range(len(cpts) - 1):
+                p0, p1 = cpts[seg_i], cpts[seg_i + 1]
+                dv = _v_sub(p1, p0)
+                seg_len = _v_norm(dv)
+                if seg_len < 1e-9:
+                    continue
+                z_ax = (dv[0] / seg_len, dv[1] / seg_len, dv[2] / seg_len)
+                ref = (0.0, 0.0, 1.0) if abs(z_ax[2]) < 0.9 else (1.0, 0.0, 0.0)
+                x_ax = _v_normalize(_v_cross(ref, z_ax))
+                y_ax = _v_normalize(_v_cross(z_ax, x_ax))
+                ring0, ring1 = [], []
+                for k in range(12):
+                    ang = 2.0 * math.pi * k / 12.0
+                    ca_v, sa_v = math.cos(ang) * radius, math.sin(ang) * radius
+                    off = (x_ax[0] * ca_v + y_ax[0] * sa_v, x_ax[1] * ca_v + y_ax[1] * sa_v, x_ax[2] * ca_v + y_ax[2] * sa_v)
+                    ring0.append((p0[0] + off[0], p0[1] + off[1], p0[2] + off[2]))
+                    ring1.append((p1[0] + off[0], p1[1] + off[1], p1[2] + off[2]))
+                faces.append(list(reversed(ring0)))
+                faces.append(list(ring1))
+                for k in range(12):
+                    nk = (k + 1) % 12
+                    faces.append([ring0[k], ring0[nk], ring1[nk], ring1[k]])
+            if faces and _signed_mesh_volume(faces) < 0:
                 faces = [list(reversed(f)) for f in faces]
             return faces, itype
         if itype == "IFCFACETEDBREP":
@@ -2054,12 +2190,115 @@ def _parse_ifc_step_model(ifc_path: str) -> Dict[str, Any]:
             "psets": psets,
         })
 
+    # Extract IFC4 system/group assignments for MEP service grouping
+    system_by_member: Dict[int, str] = {}
+    for eid, (etype, ea) in ents.items():
+        if etype != "IFCRELASSIGNSTOGROUP":
+            continue
+        parts = _split_step_args(ea)
+        if len(parts) < 7:
+            continue
+        member_ids = _step_refs(parts[4])
+        grp_r = _step_refs(parts[6])
+        if not grp_r or grp_r[0] not in ents:
+            continue
+        gtype, ga = ents[grp_r[0]]
+        if gtype not in ("IFCSYSTEM", "IFCDISTRIBUTIONSYSTEM", "IFCGROUP"):
+            continue
+        gparts = _split_step_args(ga)
+        gname = _step_unquote(gparts[2]) if len(gparts) > 2 else ""
+        if gname:
+            for mid in member_ids:
+                system_by_member[mid] = gname
+
+    _mep_segment_types = {
+        "IFCPIPESEGMENT",
+        "IFCDUCTSEGMENT",
+        "IFCCABLESEGMENT",
+        "IFCCABLECARRIERSEGMENT",
+        "IFCFLOWSEGMENT",
+    }
+    _mep_fitting_types = {
+        "IFCPIPEFITTING",
+        "IFCDUCTFITTING",
+        "IFCCABLEFITTING",
+        "IFCCABLECARRIERFITTING",
+        "IFCFLOWFITTING",
+    }
+    _mep_port_types = {"IFCPORT", "IFCDISTRIBUTIONPORT"}
+    _mep_service_keys = ("ServiceId", "Service", "SystemName", "System", "ServiceName")
+
+    mep_elements: List[Dict[str, Any]] = []
+    for eid, (etype, ea) in ents.items():
+        if etype not in _mep_segment_types and etype not in _mep_fitting_types and etype not in _mep_port_types:
+            continue
+        parts = _split_step_args(ea)
+        name = _step_unquote(parts[2]) if len(parts) > 2 else f"{etype}_{eid}"
+        placement_r = _step_refs(parts[5]) if len(parts) > 5 and parts[5] != "$" else []
+        rep_r = _step_refs(parts[6]) if len(parts) > 6 and parts[6] != "$" else []
+        obj_xf = get_local_placement(placement_r[0] if placement_r else None)
+        origin = obj_xf[3]
+
+        all_faces: List[List[Tuple[float, float, float]]] = []
+        solid_types: List[str] = []
+        if rep_r and rep_r[0] in ents and ents[rep_r[0]][0] == "IFCPRODUCTDEFINITIONSHAPE":
+            pd_parts = _split_step_args(ents[rep_r[0]][1])
+            for sr_id in _step_refs(pd_parts[2]) if len(pd_parts) > 2 else []:
+                if sr_id not in ents or ents[sr_id][0] != "IFCSHAPEREPRESENTATION":
+                    continue
+                sr_parts = _split_step_args(ents[sr_id][1])
+                rep_id = _step_unquote(sr_parts[1]) if len(sr_parts) > 1 else ""
+                if rep_id and rep_id.lower() != "body":
+                    continue
+                for item_id in _step_refs(sr_parts[3]) if len(sr_parts) > 3 else []:
+                    faces, stype = extract_solid_faces(item_id, obj_xf)
+                    all_faces.extend(faces)
+                    if stype:
+                        solid_types.append(stype)
+
+        verts = [v for f in all_faces for v in f]
+        box = None
+        if verts:
+            xs = [v[0] for v in verts]
+            ys = [v[1] for v in verts]
+            zs = [v[2] for v in verts]
+            box = [min(xs), min(ys), min(zs), max(xs), max(ys), max(zs)]
+
+        psets = psets_by_target.get(eid, {})
+        service = system_by_member.get(eid, "")
+        if not service:
+            for ps in psets.values():
+                for sk in _mep_service_keys:
+                    sv = ps.get(sk)
+                    if isinstance(sv, str) and sv.strip():
+                        service = sv.strip()
+                        break
+                if service:
+                    break
+
+        signed_vol = _signed_mesh_volume(all_faces) if all_faces else 0.0
+        mep_elements.append({
+            "id": eid,
+            "type": etype,
+            "name": name,
+            "service": service,
+            "is_segment": etype in _mep_segment_types,
+            "is_fitting": etype in _mep_fitting_types,
+            "is_port": etype in _mep_port_types,
+            "origin": origin,
+            "box": box,
+            "solid_types": sorted(set(solid_types)),
+            "volume_m3": round(abs(signed_vol), 6),
+            "psets": psets,
+        })
+
     return {
         "has_step": has_step,
         "schema": schema,
         "entity_lines": raw.count("\n#"),
         "hierarchy": hierarchy,
         "elements": elements,
+        "mep_elements": mep_elements,
         "networks": networks_payload,
     }
 
@@ -2617,6 +2856,149 @@ def verify_phase_constructability_clearance(
     }
 
 
+def _aabb_overlap_box(b1: List[float], b2: List[float], eps: float = 1e-4) -> Optional[List[float]]:
+    ox0, ox1 = max(b1[0], b2[0]), min(b1[3], b2[3])
+    oy0, oy1 = max(b1[1], b2[1]), min(b1[4], b2[4])
+    oz0, oz1 = max(b1[2], b2[2]), min(b1[5], b2[5])
+    if (ox1 - ox0) > eps and (oy1 - oy0) > eps and (oz1 - oz0) > eps:
+        return [ox0, oy0, oz0, ox1, oy1, oz1]
+    return None
+
+
+def _pt_to_aabb_dist_3d(pt: Tuple[float, float, float], b: List[float]) -> float:
+    dx = max(0.0, max(b[0] - pt[0], pt[0] - b[3]))
+    dy = max(0.0, max(b[1] - pt[1], pt[1] - b[4]))
+    dz = max(0.0, max(b[2] - pt[2], pt[2] - b[5]))
+    return math.sqrt(dx * dx + dy * dy + dz * dz)
+
+
+def verify_ifc_mep_connectivity_and_junctions(
+    ifc_path_or_elements: Any,
+    port_tol_m: float = 0.010,
+    min_overlap_vol_m3: float = 1e-7,
+    strict_mode: str = "auto",
+) -> Dict[str, Any]:
+    """
+    Pure-stdlib, task-agnostic intra-service MEP junction & entry-point audit:
+      (a) Flags same-service linear segment solid self-overlaps at un-trimmed junctions
+          unless an explicit IfcFitting (or flow fitting) spans the overlap region.
+      (b) Flags declared port/riser locations farther than `port_tol_m` (default 10 mm)
+          from any segment/fitting of the matching service (skipped when no port metadata exists).
+
+    In `strict_mode="auto"`, findings emit as advisory `warnings` (`ok=True`).
+    In `strict_mode="strict"`, findings emit as hard `violations` (`ok=False`).
+    Generic non-MEP IFCs (no tagged MEP segments or ports) always pass cleanly.
+    """
+    if isinstance(ifc_path_or_elements, str):
+        if not os.path.isfile(ifc_path_or_elements):
+            return {
+                "ok": False,
+                "error": f"IFC file not found: {ifc_path_or_elements}",
+                "checked_segment_count": 0,
+                "checked_port_count": 0,
+                "same_service_overlaps": [],
+                "disconnected_ports": [],
+                "violations": [f"IFC file not found: {ifc_path_or_elements}"],
+                "warnings": [],
+            }
+        mep_elements = _parse_ifc_step_model(ifc_path_or_elements).get("mep_elements", [])
+    else:
+        mep_elements = list(ifc_path_or_elements or [])
+
+    segments = [e for e in mep_elements if e.get("is_segment") and e.get("box") is not None]
+    fittings = [e for e in mep_elements if e.get("is_fitting") and e.get("box") is not None]
+    ports = [e for e in mep_elements if e.get("is_port") and e.get("origin") is not None]
+
+    same_service_overlaps: List[Dict[str, Any]] = []
+    disconnected_ports: List[Dict[str, Any]] = []
+    findings: List[str] = []
+
+    # Group segments strictly by explicit non-empty service/system tag to avoid false positives
+    by_service: Dict[str, List[Dict[str, Any]]] = {}
+    for seg in segments:
+        svc = str(seg.get("service") or "").strip()
+        if svc:
+            by_service.setdefault(svc, []).append(seg)
+
+    for svc, segs in sorted(by_service.items()):
+        svc_fittings = [
+            f for f in fittings
+            if not str(f.get("service") or "").strip() or str(f.get("service")).strip() == svc
+        ]
+        for i in range(len(segs)):
+            a = segs[i]
+            for j in range(i + 1, len(segs)):
+                b = segs[j]
+                ov = _aabb_overlap_box(a["box"], b["box"])
+                if ov is None:
+                    continue
+                dx, dy, dz = ov[3] - ov[0], ov[4] - ov[1], ov[5] - ov[2]
+                ov_vol = dx * dy * dz
+                if ov_vol <= min_overlap_vol_m3:
+                    continue
+                # If an explicit IfcFitting overlaps the junction region, treat as properly fitted
+                covered_by_fitting = any(
+                    _aabb_overlap_box(f["box"], ov, eps=-1e-4) is not None for f in svc_fittings
+                )
+                if covered_by_fitting:
+                    continue
+                msg = (
+                    f"MEP same-service un-trimmed overlap on '{svc}': "
+                    f"{a.get('name')} <-> {b.get('name')} "
+                    f"(overlap box {dx * 1000.0:.0f}x{dy * 1000.0:.0f}x{dz * 1000.0:.0f} mm, no IfcFitting)"
+                )
+                same_service_overlaps.append({
+                    "service": svc,
+                    "a": a.get("name"),
+                    "b": b.get("name"),
+                    "overlap_dims_mm": [round(dx * 1000.0, 1), round(dy * 1000.0, 1), round(dz * 1000.0, 1)],
+                    "overlap_volume_m3": round(ov_vol, 6),
+                })
+                findings.append(msg)
+
+    # Check declared ports/risers only when explicit port entities exist
+    all_body_elems = segments + fittings
+    for p in ports:
+        p_svc = str(p.get("service") or "").strip()
+        candidates = [
+            e for e in all_body_elems
+            if (not p_svc or str(e.get("service") or "").strip() == p_svc)
+        ]
+        if not candidates:
+            continue
+        pt = p["origin"]
+        min_d = min(_pt_to_aabb_dist_3d(pt, e["box"]) for e in candidates)
+        if min_d > port_tol_m:
+            svc_lbl = p_svc or "untagged"
+            msg = (
+                f"MEP disconnected port '{p.get('name')}' on service '{svc_lbl}': "
+                f"nearest solid is {min_d * 1000.0:.1f} mm away (tolerance {port_tol_m * 1000.0:.1f} mm)"
+            )
+            disconnected_ports.append({
+                "port": p.get("name"),
+                "service": svc_lbl,
+                "min_distance_mm": round(min_d * 1000.0, 2),
+                "tolerance_mm": round(port_tol_m * 1000.0, 2),
+            })
+            findings.append(msg)
+
+    is_strict = strict_mode == "strict"
+    violations = findings if is_strict else []
+    warnings = [] if is_strict else findings
+    return {
+        "ok": len(violations) == 0,
+        "mode": strict_mode,
+        "checked_segment_count": len(segments),
+        "checked_fitting_count": len(fittings),
+        "checked_port_count": len(ports),
+        "tagged_service_count": len(by_service),
+        "same_service_overlaps": same_service_overlaps,
+        "disconnected_ports": disconnected_ports,
+        "violations": violations,
+        "warnings": warnings,
+    }
+
+
 def verify_ifc_constructability(
     ifc_path: str,
     min_basin_depth_m: float = 0.6,
@@ -2624,9 +3006,10 @@ def verify_ifc_constructability(
     max_slope_angle_deg: float = 34.0,
     min_phase_clearance_m: float = 10.0,
     min_network_encroachment_clearance_m: float = 0.0,
+    port_tol_m: float = 0.010,
     strict_mode: str = "strict",
 ) -> Dict[str, Any]:
-    """Runs all 3 deterministic civil/BIM constructability checks directly from an IFC4 STEP file."""
+    """Runs all 3 deterministic civil/BIM constructability checks plus intra-service MEP junction audit."""
     if not os.path.isfile(ifc_path):
         return {
             "ok": False,
@@ -2655,8 +3038,23 @@ def verify_ifc_constructability(
         min_network_encroachment_clearance_m=min_network_encroachment_clearance_m,
         strict_mode=strict_mode,
     )
-    violations = basin_res["violations"] + berm_res["violations"] + phase_res["violations"]
-    warnings = basin_res.get("warnings", []) + berm_res.get("warnings", []) + phase_res.get("warnings", [])
+    mep_res = verify_ifc_mep_connectivity_and_junctions(
+        parsed.get("mep_elements", []),
+        port_tol_m=port_tol_m,
+        strict_mode=strict_mode,
+    )
+    violations = (
+        basin_res["violations"]
+        + berm_res["violations"]
+        + phase_res["violations"]
+        + mep_res["violations"]
+    )
+    warnings = (
+        basin_res.get("warnings", [])
+        + berm_res.get("warnings", [])
+        + phase_res.get("warnings", [])
+        + mep_res.get("warnings", [])
+    )
     return {
         "ok": parsed["has_step"] and len(violations) == 0,
         "mode": strict_mode,
@@ -2665,6 +3063,7 @@ def verify_ifc_constructability(
         "stormwater_basin": basin_res,
         "berm_slope": berm_res,
         "phase_clearance": phase_res,
+        "mep_junctions": mep_res,
         "violations": violations,
         "warnings": warnings,
     }
