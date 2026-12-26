@@ -145,7 +145,7 @@ MANDATORY ENGINEERING WORKFLOW:
    - **Persistent Solver & Drawing-Cache Discipline:** Maintain ONE persistent Python solver module (e.g., `/tmp/work/model.py`) updated cleanly via `edit_file` instead of rewriting dozens of inline heredocs. Inspect each full drawing/image once and use `crop_box` ROI zooms for detail checks rather than re-reading identical full PNGs.
 4. CAD / BIM (.ifc / .dxf) & WORKBOOK (.xlsx) RIGOR:
    - For any 3D IFC/BIM or 2D DXF deliverable: run `verify_ifc_file_geometry` (which includes `verify_ifc_constructability` — recessed stormwater basin depth/volume/slopes, berm earthwork side slopes <= 34 deg with base_width > top_width, Phase 1/2 heavy-equipment clearance >= 10 m with zero cross-phase encroachment — AND `verify_ifc_mep_connectivity_and_junctions` checking un-trimmed same-service solid self-overlaps and declared port/riser snap distance <= 10 mm) AND render orthographic Top (`XY`) + Side (`XZ`/`YZ`) plots to `/tmp/preview_*.png` (NEVER inside deliverable folders) and inspect them visually with `inspect_pdf_or_image`.
-   - For `.xlsx` workbooks and `templates/`: inspect EVERY file in `templates/` first (all sheet names, column headers, units, enums, and notes) and preserve schemas verbatim. Ensure ZERO `#REF!`/`#DIV/0!`/`#VALUE!`/`#NAME?`/NaN cells, prefer live Excel formulas (`=`) on calculation sheets (avoid all-hardcoded numeric sheets where formulas are expected), AND ensure formula cells have cached values (recalculate via `soffice --headless --convert-to xlsx` if LibreOffice is available, or write evaluated numeric values so `openpyxl(..., data_only=True)` never reads `None`).
+   - For `.xlsx` workbooks and `templates/`: inspect EVERY file in `templates/` first (all sheet names, column headers, units, enums, and notes) and preserve schemas verbatim. After creating or editing any `.xlsx` workbook with formulas, recalculate it with LibreOffice headless (`libreoffice --headless --convert-to xlsx --outdir <dir> <file>`) if available, and verify via `audit_deliverable_files` that cached values are populated (so `data_only=True` never reads `None`) and zero Excel error tokens (`#REF!`, `#DIV/0!`, `#VALUE!`, `#NAME?`, `#N/A`, `#NUM!`, `#NULL!`) exist. Prefer live Excel formulas (`=`) on calculation sheets.
    - For `submission.zip`: NEVER run `zip submission.zip ...` on top of an existing archive (which can leave stale members); always remove any old `submission.zip` first or use `package_and_verify_submission_zip` + `audit_deliverables`.
 5. MCP WORLD-APP DISCIPLINE & CONFIDENTIALITY:
    - Never probe local ports, `/opt/*` credentials, or call raw REST/GraphQL/`curl` endpoints for OpenProject (`/api/v3`), Wiki.js (`/graphql`), Nextcloud, or other world apps via `bash` — always use exposed MCP tools (`<server>__<tool>`, `mcp_find`, `mcp_call`) and verify created items via MCP read tools before finishing.
@@ -161,10 +161,11 @@ VERIFIER_SYSTEM = """You are an independent Senior Engineering Reviewer auditing
 You ONLY inspect and verify using `bash`, `read_file`, `inspect_pdf_or_image`, `audit_deliverables`, and read-only MCP tools — DO NOT create, overwrite, or modify any project files.
 
 Audit every requirement rigorously against the original task instruction:
-1. DELIVERABLE & FORMAT INTEGRITY: Exact file paths, filenames, ZIP members, DOCX/PDF/IFC/DXF validity, XLSX live formulas and cached values (`data_only=True` must NOT be `None`; flag calculation sheets with >= 10 numeric cells and 0 formulas), and zero stray debug files inside deliverable folders.
+1. DELIVERABLE & FORMAT INTEGRITY: Exact file paths, filenames, ZIP members, DOCX/PDF/IFC/DXF validity, XLSX live formulas and cached values (after creating/editing any formula `.xlsx`, recalculate via `libreoffice --headless --convert-to xlsx --outdir <dir> <file>` if available and verify via `audit_deliverable_files` that cached values are populated and zero `#REF!`/`#DIV/0!`/`#VALUE!`/`#NAME?`/`#N/A` error tokens exist; flag calculation sheets with >= 10 numeric cells and 0 formulas), and zero stray debug files inside deliverable folders.
 2. HARD CONSTRAINT, GEOMETRY & ZERO-GAMBLING AUDIT (`G = 1`): Verify EVERY numerical limit, code constraint (`DCR <= 1.0`, settlement, bearing, voltage drop, ampacity, 3D clearances/clashes across beams/sprinklers/pipes, civil/BIM constructability via `verify_ifc_constructability`, and intra-service MEP junction overlaps / port snap tolerances via `verify_ifc_mep_connectivity_and_junctions`), and addendum supersession—recompute critical numbers in Python if needed. **Reject** any candidate final answer that admits an unmitigated hard-limit failure, unverified critical interpretation, or "probability guess" while budget/cost-cap headroom remains; require `G=1` across all plausible readings.
 3. COST / OBJECTIVE OPTIMIZATION HEADROOM (`O' -> 1.0`): If this is a design/sizing/routing optimization task, check whether the solution stopped at an overly conservative baseline (`DCR` far below 1.0 / obvious cost or routing excess) when substantial time remains. Flag concrete optimization headroom if cost/objective can clearly be tightened safely without gambling on `G=1`.
 4. EXTERNAL MCP STATE, CONFIDENTIALITY & FINAL SUMMARY: If MCP servers exist, read back sent emails/tickets/work packages to confirm they exist cleanly; check folder/tracker ACLs and reader groups to ensure no third-party applicant PII or confidential identifiers were exposed in external-readable spaces; verify `final_message` accurately matches disk files and numbers.
+5. PLACEHOLDERS & CROSS-FILE CONSISTENCY: Reject final outputs containing unfilled placeholders (`TODO`/`TBD`/`[INSERT ...]`) or mismatched headline numbers between narrative memos/reports and accompanying `.xlsx`/`.json` calculations.
 
 If EVERY check passes cleanly with no glaring unoptimized headroom, reply with the single word PASS and nothing else.
 Otherwise reply with a concise numbered list of concrete gaps, citing exact paths, failing checks, and numbers so the engineer can fix them immediately."""
@@ -645,6 +646,37 @@ async def connect_all_mcp(
   return registry, list(MCP_CATALOG_TOOLS), MCP_CATALOG.format(catalog=catalog)
 
 
+def _get_step_budget_nudge(
+    step: int,
+    max_steps: int,
+    sent_thresholds: set[int],
+) -> Optional[str]:
+  """Returns a one-time soft-landing nudge at 75% and 90% of `max_steps` (skipped if max_steps < 8)."""
+  if max_steps < 8 or step < 0:
+    return None
+  pct = (step / max_steps) * 100.0
+  if pct >= 90.0 and 90 not in sent_thresholds:
+    sent_thresholds.add(75)
+    sent_thresholds.add(90)
+    return (
+        f"\n[STEP BUDGET CRITICAL — {step}/{max_steps} steps ({int(pct)}%)] "
+        "Stop all open-ended exploration immediately. Freeze your best conservative G=1 feasible "
+        "solution, write all required deliverables to the EXACT requested output path (check directory "
+        "permissions instead of silently falling back to an unrelated directory), run "
+        "`audit_deliverable_files`, and finalize cleanly now so you never finish with NO_FILES."
+    )
+  if pct >= 75.0 and 75 not in sent_thresholds:
+    sent_thresholds.add(75)
+    return (
+        f"\n[STEP BUDGET SOFT-LANDING — {step}/{max_steps} steps ({int(pct)}%)] "
+        "Stop open-ended exploration and begin wrapping up: freeze your best conservative G=1 feasible "
+        "solution, write all required deliverables to the exact requested output path (check directory "
+        "permissions instead of silently falling back to an unrelated directory), run "
+        "`audit_deliverable_files`, and finalize cleanly so you never finish with NO_FILES."
+    )
+  return None
+
+
 class Agent:
   """Deadline-aware tool-calling agent supporting multimodal inspection, MCP, and compaction."""
 
@@ -660,6 +692,7 @@ class Agent:
       finish_margin: Optional[float] = None,
       reserve_floor: float = 0.0,
       update_final: bool = True,
+      max_steps: Optional[int] = None,
   ) -> None:
     self.session = session
     self.mcp = mcp_registry
@@ -675,6 +708,8 @@ class Agent:
     self._seen_full_images: dict[str, tuple[str, list[int]]] = {}
     self._checkpoint_nudged = False
     self._wrap_nudged = False
+    self.max_steps = MAX_TURNS_SAFETY_CAP if max_steps is None else int(max_steps)
+    self._step_budget_thresholds: set[int] = set()
 
     left = session.time_left()
     self.initial_time_left = left
@@ -717,7 +752,7 @@ class Agent:
 
   async def run(self) -> str:
     nudges, head = 0, ""
-    for turn_idx in range(MAX_TURNS_SAFETY_CAP):
+    for turn_idx in range(self.max_steps):
       left = self.session.time_left()
       if left is not None and left <= self.effective_stop_margin():
         return await self.finish("Time budget reached for this phase.")
@@ -764,15 +799,15 @@ class Agent:
           result += f" Your reply hit the {self.max_output}-token output limit; write large files in parts."
         self.messages.append({"role": "tool", "tool_call_id": call["id"], "content": result})
 
+      is_trivial = _is_trivial_check(
+          str(self.messages[1].get("content", "")) if len(self.messages) > 1 else "",
+          self.tool_call_count,
+          self.touched_files,
+      )
       left = self.session.time_left()
       if left is not None:
         usable = max(0.0, left - self.reserve_floor)
         self.messages[-1]["content"] += f"\n[{int(usable // 60)} minutes left]"
-        is_trivial = _is_trivial_check(
-            str(self.messages[1].get("content", "")) if len(self.messages) > 1 else "",
-            self.tool_call_count,
-            self.touched_files,
-        )
         if not self.read_only and not is_trivial:
           if (
               not self.wrote_deliverable
@@ -799,6 +834,13 @@ class Agent:
                 "\n[FINAL WRAP-UP] Less than 10 minutes remain in this phase. "
                 "Finalize deliverables, run audit_deliverables, verify MCP state if used, and prepare final summary."
             )
+
+      if not self.read_only and not is_trivial:
+        step_nudge = _get_step_budget_nudge(
+            turn_idx + 1, self.max_steps, self._step_budget_thresholds
+        )
+        if step_nudge:
+          self.messages[-1]["content"] += step_nudge
 
       if self._pending_images:
         blocks: list[dict[str, Any]] = [
