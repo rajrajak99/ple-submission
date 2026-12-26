@@ -1,7 +1,7 @@
 # 29-Task Deterministic Verification Sweep Report
 
-- **Generated (UTC):** `2026-12-25T15:19:43Z`
-- **Repo Commit:** `ba5666d`
+- **Generated (UTC):** `2026-12-26T14:30:16Z`
+- **Repo Commit:** `603f568`
 - **Manifest Baseline Export Commit:** `6ab05b9` (unmodified `artifacts/`)
 - **Loader:** `v8.0 dynamic loader (importlib.util.spec_from_file_location('kv', 'ple_physics_verifier.py'))`
 - **Mode:** `audit_deliverable_files (IFC strict_mode='auto')`
