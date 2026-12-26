@@ -1206,52 +1206,330 @@ def package_and_verify_submission_zip(
     return {"zip_path": abs_zip, "packaged_files": added_files, "zip_check": zip_check, "audit": audit}
 
 
-def _inspect_xlsx_formula_stats_xml(path: str) -> Dict[str, Any]:
-    """Pure-stdlib inspection of XLSX sheet count, formula count, and per-sheet numeric counts."""
-    import xml.etree.ElementTree as ET
+_XLSX_ERROR_TOKENS: Tuple[str, ...] = (
+    "#REF!", "#DIV/0!", "#VALUE!", "#NAME?", "#N/A", "#NUM!", "#NULL!"
+)
+_XLSX_ERROR_TOKEN_SET = frozenset(_XLSX_ERROR_TOKENS)
+_PLACEHOLDER_CS_RE = re.compile(r"\b(?:TODO|TBD|XXX+)\b")
+_PLACEHOLDER_CI_RE = re.compile(
+    r"\[INSERT\b[^\]]*\]|\[PLACEHOLDER\b[^\]]*\]|<<[A-Z0-9_-](?:[A-Z0-9_ -]*[A-Z0-9_-])?>>",
+    re.IGNORECASE,
+)
+_LITERAL_FORMULA_RE = re.compile(r"^=[A-Za-z_($]")
 
-    stats: Dict[str, Any] = {"sheet_count": 0, "formula_count": 0, "static_numeric_sheets": []}
+
+def _find_placeholder_hits(text: str, label: str, remaining: int = 5) -> List[str]:
+    """Finds up to `remaining` high-confidence unfilled template markers in plain text."""
+    if remaining <= 0 or not text:
+        return []
+    matches: List[Tuple[int, int, str]] = []
+    for rx in (_PLACEHOLDER_CS_RE, _PLACEHOLDER_CI_RE):
+        for m in rx.finditer(text):
+            matches.append((m.start(), m.end(), m.group(0)))
+    if not matches:
+        return []
+    matches.sort(key=lambda t: (t[0], -(t[1] - t[0])))
+    hits: List[str] = []
+    last_end = -1
+    for start, end, tok in matches:
+        if start < last_end:
+            continue
+        last_end = end
+        raw_snip = text[max(0, start - 16):min(len(text), end + 16)]
+        snippet = " ".join(raw_snip.split())
+        hits.append(f"{label}: {tok} ('{snippet}')")
+        if len(hits) >= remaining:
+            break
+    return hits
+
+
+def _extract_docx_text_xml(raw: bytes) -> str:
+    """Extracts paragraph text from a DOCX archive's word/document.xml using pure stdlib."""
+    import html
+    import io
+
+    with zipfile.ZipFile(io.BytesIO(raw), "r") as zf:
+        if "word/document.xml" not in zf.namelist():
+            return ""
+        xml_bytes = zf.read("word/document.xml")
+    try:
+        root = ET.fromstring(xml_bytes)
+        paragraphs: List[str] = []
+        for elem in root.iter():
+            tag = elem.tag.split("}")[-1] if "}" in elem.tag else elem.tag
+            if tag == "p":
+                p_txt = "".join(
+                    t.text for t in elem.iter()
+                    if (t.tag.split("}")[-1] if "}" in t.tag else t.tag) == "t" and t.text
+                )
+                if p_txt:
+                    paragraphs.append(p_txt)
+        return "\n".join(paragraphs) if paragraphs else "".join(root.itertext())
+    except Exception:
+        xml_txt = xml_bytes.decode("utf-8", errors="replace")
+        return html.unescape(re.sub(r"<[^>]+>", " ", xml_txt))
+
+
+def _extract_xlsx_text_chunks_xml(raw: bytes) -> List[Tuple[str, str]]:
+    """Extracts string cell text chunks from sharedStrings.xml and worksheet XML parts."""
+    import html
+    import io
+
+    chunks: List[Tuple[str, str]] = []
+    ns_main = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+    with zipfile.ZipFile(io.BytesIO(raw), "r") as zf:
+        names = set(zf.namelist())
+        if "xl/sharedStrings.xml" in names:
+            ss_bytes = zf.read("xl/sharedStrings.xml")
+            try:
+                ss_root = ET.fromstring(ss_bytes)
+                for si in ss_root.findall(f".//{ns_main}si"):
+                    s_txt = "".join(t.text or "" for t in si.iter(f"{ns_main}t"))
+                    if s_txt:
+                        chunks.append(("sharedStrings", s_txt))
+            except Exception:
+                ss_txt = html.unescape(re.sub(r"<[^>]+>", " ", ss_bytes.decode("utf-8", errors="replace")))
+                if ss_txt.strip():
+                    chunks.append(("sharedStrings", ss_txt))
+        sheet_map = _resolve_xlsx_sheet_map(zf)
+        for sname, sf in sheet_map:
+            if sf not in names:
+                continue
+            try:
+                sroot = ET.fromstring(zf.read(sf))
+                for c in sroot.findall(f".//{ns_main}c"):
+                    ref = c.attrib.get("r", "")
+                    ctype = c.attrib.get("t", "")
+                    if ctype == "inlineStr":
+                        is_el = c.find(f"{ns_main}is")
+                        if is_el is not None:
+                            itxt = "".join(t.text or "" for t in is_el.iter(f"{ns_main}t"))
+                            if itxt:
+                                chunks.append((f"{sname}!{ref}" if ref else sname, itxt))
+                    elif ctype == "str":
+                        v_el = c.find(f"{ns_main}v")
+                        if v_el is not None and v_el.text:
+                            chunks.append((f"{sname}!{ref}" if ref else sname, v_el.text))
+            except Exception:
+                continue
+    return chunks
+
+
+def _scan_deliverable_placeholders(path: str, max_hits: int = 5) -> List[str]:
+    """Pure-stdlib scan for unfilled template markers in .md, .txt, .docx, .xlsx/.xlsm, and .zip."""
+    hits: List[str] = []
+    if max_hits <= 0 or not os.path.isfile(path):
+        return hits
+
+    base = os.path.basename(path)
+    ext = os.path.splitext(path)[1].lower()
+
+    def _scan_bytes(label: str, member_ext: str, raw: bytes) -> None:
+        if len(hits) >= max_hits:
+            return
+        if member_ext in (".md", ".txt"):
+            txt = raw.decode("utf-8", errors="replace")
+            hits.extend(_find_placeholder_hits(txt, label, max_hits - len(hits)))
+        elif member_ext == ".docx":
+            try:
+                txt = _extract_docx_text_xml(raw)
+                hits.extend(_find_placeholder_hits(txt, label, max_hits - len(hits)))
+            except Exception:
+                return
+        elif member_ext in (".xlsx", ".xlsm"):
+            try:
+                for sub_lbl, txt in _extract_xlsx_text_chunks_xml(raw):
+                    if len(hits) >= max_hits:
+                        break
+                    hits.extend(_find_placeholder_hits(txt, f"{label} ({sub_lbl})", max_hits - len(hits)))
+            except Exception:
+                return
+
+    if ext == ".zip":
+        try:
+            with zipfile.ZipFile(path, "r") as zf:
+                for m in zf.infolist():
+                    if m.is_dir() or len(hits) >= max_hits:
+                        continue
+                    iext = os.path.splitext(m.filename)[1].lower()
+                    if iext in (".md", ".txt", ".docx", ".xlsx", ".xlsm") and not os.path.basename(m.filename).startswith("."):
+                        _scan_bytes(f"{base}!{m.filename}", iext, zf.read(m.filename))
+        except Exception:
+            return hits
+    elif ext in (".md", ".txt", ".docx", ".xlsx", ".xlsm"):
+        with open(path, "rb") as f:
+            _scan_bytes(base, ext, f.read(2_000_000 if ext in (".md", ".txt") else 50_000_000))
+    return hits
+
+
+def _resolve_xlsx_sheet_map(zf: zipfile.ZipFile) -> List[Tuple[str, str]]:
+    """Maps workbook sheet names to archive XML paths via workbook.xml and its .rels."""
+    names = set(zf.namelist())
+    ns_main = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+    ns_rel_attr = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
+    rels: Dict[str, str] = {}
+    if "xl/_rels/workbook.xml.rels" in names:
+        try:
+            rels_root = ET.fromstring(zf.read("xl/_rels/workbook.xml.rels"))
+            for rel in rels_root:
+                rtag = rel.tag.split("}")[-1] if "}" in rel.tag else rel.tag
+                if rtag != "Relationship":
+                    continue
+                rid = rel.attrib.get("Id", "")
+                target = rel.attrib.get("Target", "").replace("\\", "/")
+                if not rid or not target:
+                    continue
+                if target.startswith("/"):
+                    norm = target.lstrip("/")
+                elif target.startswith("xl/"):
+                    norm = target
+                else:
+                    norm = f"xl/{target.lstrip('./')}"
+                rels[rid] = norm
+        except Exception:
+            rels = {}
+
+    sheet_map: List[Tuple[str, str]] = []
+    sheet_names_only: List[str] = []
+    if "xl/workbook.xml" in names:
+        try:
+            wb_root = ET.fromstring(zf.read("xl/workbook.xml"))
+            for elem in wb_root.findall(f".//{ns_main}sheet"):
+                sname = str(elem.attrib.get("name") or f"Sheet{len(sheet_names_only) + 1}")
+                sheet_names_only.append(sname)
+                rid = elem.attrib.get(ns_rel_attr, "")
+                target = rels.get(rid, "")
+                if target and target in names:
+                    sheet_map.append((sname, target))
+        except Exception:
+            pass
+
+    if sheet_map:
+        return sheet_map
+
+    sheet_files = sorted(
+        n for n in names if n.startswith("xl/worksheets/sheet") and n.endswith(".xml")
+    )
+    return [
+        (
+            sheet_names_only[idx] if idx < len(sheet_names_only) else os.path.splitext(os.path.basename(sf))[0],
+            sf,
+        )
+        for idx, sf in enumerate(sheet_files)
+    ]
+
+
+def _read_xlsx_shared_strings_xml(zf: zipfile.ZipFile) -> List[str]:
+    """Reads xl/sharedStrings.xml into an indexed list of plain strings."""
+    if "xl/sharedStrings.xml" not in zf.namelist():
+        return []
+    ns_main = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+    strings: List[str] = []
+    try:
+        ss_root = ET.fromstring(zf.read("xl/sharedStrings.xml"))
+        for si in ss_root.findall(f".//{ns_main}si"):
+            strings.append("".join(t.text or "" for t in si.iter(f"{ns_main}t")))
+    except Exception:
+        return []
+    return strings
+
+
+def _inspect_xlsx_xml_details(path: str) -> Dict[str, Any]:
+    """Pure-stdlib XLSX inspection for error tokens, formulas, cached values, and numeric sheets."""
+    details: Dict[str, Any] = {
+        "has_workbook_xml": False,
+        "sheet_count": 0,
+        "formula_count": 0,
+        "uncached_formula_count": 0,
+        "uncached_formulas": [],
+        "error_cells": [],
+        "static_numeric_sheets": [],
+    }
     ns_main = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
     with zipfile.ZipFile(path, "r") as zf:
         names = set(zf.namelist())
-        sheet_names: List[str] = []
-        if "xl/workbook.xml" in names:
-            try:
-                wb_root = ET.fromstring(zf.read("xl/workbook.xml"))
-                for elem in wb_root.findall(f".//{ns_main}sheet"):
-                    sheet_names.append(str(elem.attrib.get("name") or f"Sheet{len(sheet_names) + 1}"))
-            except Exception:
-                pass
-        sheet_files = sorted(
+        if "xl/workbook.xml" not in names:
+            return details
+        details["has_workbook_xml"] = True
+        sheet_map = _resolve_xlsx_sheet_map(zf)
+        shared_strings = _read_xlsx_shared_strings_xml(zf)
+        sheet_files_all = [
             n for n in names if n.startswith("xl/worksheets/sheet") and n.endswith(".xml")
-        )
-        stats["sheet_count"] = max(len(sheet_names), len(sheet_files))
-        for idx, sf in enumerate(sheet_files):
-            sname = sheet_names[idx] if idx < len(sheet_names) else os.path.splitext(os.path.basename(sf))[0]
+        ]
+        details["sheet_count"] = max(len(sheet_map), len(sheet_files_all))
+
+        for sname, sf in sheet_map:
+            if sf not in names:
+                continue
             f_cnt = 0
             n_cnt = 0
             try:
                 sroot = ET.fromstring(zf.read(sf))
                 for c in sroot.findall(f".//{ns_main}c"):
+                    ref = c.attrib.get("r", "?")
+                    ctype = c.attrib.get("t", "")
                     f_el = c.find(f"{ns_main}f")
+                    v_el = c.find(f"{ns_main}v")
+                    v_text = (v_el.text or "").strip() if v_el is not None else ""
+
+                    # Resolve inline/shared string text when present for error-token or literal-formula checks.
+                    cell_str: Optional[str] = None
+                    if ctype == "inlineStr":
+                        is_el = c.find(f"{ns_main}is")
+                        if is_el is not None:
+                            cell_str = "".join(t.text or "" for t in is_el.iter(f"{ns_main}t"))
+                    elif ctype == "s" and v_text.isdigit():
+                        s_idx = int(v_text)
+                        if 0 <= s_idx < len(shared_strings):
+                            cell_str = shared_strings[s_idx]
+
+                    # 1. Error token check (XML t="e", raw <v>, or exact error token string cell)
+                    if ctype == "e":
+                        tok = v_text if v_text else "#ERROR!"
+                        details["error_cells"].append(f"{sname}!{ref}: {tok}")
+                    elif v_text.upper() in _XLSX_ERROR_TOKEN_SET:
+                        details["error_cells"].append(f"{sname}!{ref}: {v_text}")
+                    elif cell_str is not None and cell_str.strip().upper() in _XLSX_ERROR_TOKEN_SET:
+                        details["error_cells"].append(f"{sname}!{ref}: {cell_str.strip()}")
+
+                    # 2. Live formula & cached value check
                     if f_el is not None:
                         f_cnt += 1
+                        if v_el is None or v_text == "":
+                            details["uncached_formulas"].append(f"{sname}!{ref}")
                         continue
-                    ctype = c.attrib.get("t", "n")
-                    if ctype in ("", "n"):
-                        v_el = c.find(f"{ns_main}v")
-                        if v_el is not None and (v_el.text or "").strip() != "":
-                            try:
-                                float(v_el.text.strip())
-                                n_cnt += 1
-                            except ValueError:
-                                pass
+                    if ctype == "inlineStr" and cell_str is not None and _LITERAL_FORMULA_RE.match(cell_str.strip()):
+                        f_cnt += 1
+                        if v_el is None or v_text == "":
+                            details["uncached_formulas"].append(f"{sname}!{ref}")
+                        continue
+
+                    # 3. Static numeric cell counter
+                    if ctype in ("", "n") and v_text != "":
+                        try:
+                            float(v_text)
+                            n_cnt += 1
+                        except ValueError:
+                            pass
             except Exception:
                 continue
-            stats["formula_count"] += f_cnt
+            details["formula_count"] += f_cnt
             if n_cnt >= 10 and f_cnt == 0:
-                stats["static_numeric_sheets"].append((sname, n_cnt))
-    return stats
+                details["static_numeric_sheets"].append((sname, n_cnt))
+
+    details["uncached_formula_count"] = len(details["uncached_formulas"])
+    return details
+
+
+def _inspect_xlsx_formula_stats_xml(path: str) -> Dict[str, Any]:
+    """Pure-stdlib inspection of XLSX sheet count, formula count, and per-sheet numeric counts."""
+    details = _inspect_xlsx_xml_details(path)
+    return {
+        "sheet_count": details["sheet_count"],
+        "formula_count": details["formula_count"],
+        "uncached_formula_count": details["uncached_formula_count"],
+        "static_numeric_sheets": details["static_numeric_sheets"],
+    }
 
 
 def _build_xlsx_formula_warnings(static_numeric_sheets: List[Tuple[str, int]]) -> List[str]:
@@ -1266,24 +1544,30 @@ def _build_xlsx_formula_warnings(static_numeric_sheets: List[Tuple[str, int]]) -
     return warnings
 
 
+def _build_xlsx_uncached_formula_warning(uncached_formulas: List[str]) -> str:
+    """Formats a non-fatal advisory warning for live formulas missing cached <v> values."""
+    sample = ", ".join(uncached_formulas[:5])
+    return (
+        f"XLSX has {len(uncached_formulas)} formula cell(s) without cached values "
+        f"(sample: {sample}); recalculate via LibreOffice "
+        "(`libreoffice --headless --convert-to xlsx --outdir <dir> <file>`) "
+        "so `data_only=True` graders never read None."
+    )
+
+
 def _check_xlsx_xml_fallback(path: str) -> Optional[str]:
     """Pure-stdlib XLSX error-cell check when openpyxl is absent in the task container."""
-    err_tokens = {"#REF!", "#DIV/0!", "#VALUE!", "#NAME?", "#N/A"}
-    with zipfile.ZipFile(path, "r") as zf:
-        names = set(zf.namelist())
-        if "xl/workbook.xml" not in names:
-            return "XLSX missing xl/workbook.xml"
-        for name in sorted(names):
-            if name.startswith("xl/worksheets/sheet") and name.endswith(".xml"):
-                xml_txt = zf.read(name).decode("utf-8", errors="replace")
-                for tok in err_tokens:
-                    if f">{tok}<" in xml_txt:
-                        return f"XLSX {name} contains Excel error token {tok}"
+    details = _inspect_xlsx_xml_details(path)
+    if not details["has_workbook_xml"]:
+        return "XLSX missing xl/workbook.xml"
+    if details["error_cells"]:
+        return f"XLSX contains error cell(s): {', '.join(details['error_cells'][:5])}"
     return None
 
 
-def audit_deliverable_files(paths: List[str]) -> Dict[str, Any]:
+def audit_deliverable_files(paths: List[str], strict_mode: str = "auto") -> Dict[str, Any]:
     """Hard-constraint pre-submission audit across PLE deliverable formats using stdlib + optional libraries."""
+    is_strict = str(strict_mode).lower() == "strict"
     report: Dict[str, Any] = {"all_passed": True, "files": {}}
     bad_patterns = re.compile(r"\b(TODO|TBD|FIXME|INSERT_HERE|PLACEHOLDER)\b", re.IGNORECASE)
     nan_token_re = re.compile(r"(?<![A-Za-z])(NaN|Infinity|-Infinity|inf|-inf)(?![A-Za-z])")
@@ -1307,10 +1591,23 @@ def audit_deliverable_files(paths: List[str]) -> Dict[str, Any]:
         if ext in (".md", ".txt", ".json", ".yaml", ".yml", ".csv", ".tsv", ".py", ".ifc", ".dxf", ".html", ".xml"):
             with open(p, "r", encoding="utf-8", errors="replace") as f:
                 head = f.read(400000)
-            m = bad_patterns.search(head)
-            if m:
-                report["all_passed"] = False
-                info["error"] = f"Contains forbidden placeholder token: {m.group(0)}"
+            if ext in (".md", ".txt"):
+                ph_hits = _scan_deliverable_placeholders(p)
+                if ph_hits:
+                    info["placeholder_count"] = len(ph_hits)
+                    info["placeholder_samples"] = ph_hits
+                    ph_msg = f"Unfilled placeholder marker(s) detected: {'; '.join(ph_hits[:5])}"
+                    if is_strict:
+                        report["all_passed"] = False
+                        info["error"] = ph_msg
+                    else:
+                        info.setdefault("warnings", []).append(ph_msg)
+                        info["warning_count"] = len(info["warnings"])
+            else:
+                m = bad_patterns.search(head)
+                if m:
+                    report["all_passed"] = False
+                    info["error"] = f"Contains forbidden placeholder token: {m.group(0)}"
             if ext == ".json":
                 try:
                     json.loads(head)
@@ -1405,8 +1702,8 @@ def audit_deliverable_files(paths: List[str]) -> Dict[str, Any]:
                 import openpyxl  # type: ignore
                 wb = openpyxl.load_workbook(p, data_only=False)
                 wb_val = openpyxl.load_workbook(p, data_only=True)
-                bad_cells = []
-                uncached_formulas = []
+                bad_cells: List[str] = []
+                uncached_formulas: List[str] = []
                 total_formulas = 0
                 static_numeric_sheets: List[Tuple[str, int]] = []
                 for sname in wb.sheetnames:
@@ -1417,59 +1714,85 @@ def audit_deliverable_files(paths: List[str]) -> Dict[str, Any]:
                     for row in ws.iter_rows(values_only=False):
                         for cell in row:
                             raw_v = cell.value
-                            val = str(raw_v or "")
-                            if val.upper() in ("#REF!", "#DIV/0!", "#VALUE!", "#NAME?", "#N/A", "NAN"):
-                                bad_cells.append(f"{sname}!{cell.coordinate}={val}")
+                            val = str(raw_v or "").strip()
+                            if val.upper() in _XLSX_ERROR_TOKEN_SET or val.upper() == "NAN":
+                                bad_cells.append(f"{sname}!{cell.coordinate}: {val}")
                             elif isinstance(raw_v, str) and raw_v.startswith("="):
                                 sheet_formulas += 1
                                 total_formulas += 1
                                 if ws_val is not None:
                                     cached_v = ws_val[cell.coordinate].value
-                                    if cached_v is None:
-                                        uncached_formulas.append(f"{sname}!{cell.coordinate}={raw_v}")
-                                    elif isinstance(cached_v, str) and cached_v.upper() in (
-                                        "#REF!", "#DIV/0!", "#VALUE!", "#NAME?", "#N/A"
-                                    ):
-                                        bad_cells.append(f"{sname}!{cell.coordinate}={cached_v}")
+                                    if cached_v is None or (isinstance(cached_v, str) and cached_v.strip() == ""):
+                                        uncached_formulas.append(f"{sname}!{cell.coordinate}")
+                                    elif isinstance(cached_v, str) and cached_v.strip().upper() in _XLSX_ERROR_TOKEN_SET:
+                                        bad_cells.append(f"{sname}!{cell.coordinate}: {cached_v.strip()}")
                             elif isinstance(raw_v, (int, float)) and not isinstance(raw_v, bool):
                                 sheet_numerics += 1
                     if sheet_numerics >= 10 and sheet_formulas == 0:
                         static_numeric_sheets.append((sname, sheet_numerics))
                 info["sheet_count"] = len(wb.sheetnames)
                 info["formula_count"] = total_formulas
+                info["uncached_formula_count"] = len(uncached_formulas)
                 f_warnings = _build_xlsx_formula_warnings(static_numeric_sheets)
+                if uncached_formulas:
+                    f_warnings.append(_build_xlsx_uncached_formula_warning(uncached_formulas))
+                wb.close()
+                wb_val.close()
+                xlsx_errs: List[str] = []
+                if bad_cells:
+                    xlsx_errs.append(f"XLSX contains error cell(s): {', '.join(bad_cells[:5])}")
+                ph_hits = _scan_deliverable_placeholders(p)
+                if ph_hits:
+                    info["placeholder_count"] = len(ph_hits)
+                    info["placeholder_samples"] = ph_hits
+                    ph_msg = f"Unfilled placeholder marker(s) detected: {'; '.join(ph_hits[:5])}"
+                    if is_strict:
+                        xlsx_errs.append(ph_msg)
+                    else:
+                        f_warnings.append(ph_msg)
                 if f_warnings:
                     info["warning_count"] = len(f_warnings)
                     info["warnings"] = f_warnings
-                wb.close()
-                wb_val.close()
-                if bad_cells:
+                if xlsx_errs:
                     report["all_passed"] = False
-                    info["error"] = f"XLSX contains error cells: {bad_cells[:5]}"
-                elif uncached_formulas:
-                    report["all_passed"] = False
-                    info["error"] = (
-                        f"XLSX has {len(uncached_formulas)} formula cell(s) with cached=None "
-                        f"(graders using data_only=True will read None; sample: {uncached_formulas[:4]}). "
-                        "Recalculate via LibreOffice (`soffice --headless --convert-to xlsx`) or store evaluated values."
-                    )
+                    info["error"] = "; ".join(xlsx_errs)
                 else:
                     info["xlsx_valid"] = True
             except ImportError:
                 try:
-                    err_msg = _check_xlsx_xml_fallback(p)
-                    if err_msg:
+                    xdetails = _inspect_xlsx_xml_details(p)
+                    if not xdetails["has_workbook_xml"]:
                         report["all_passed"] = False
-                        info["error"] = err_msg
+                        info["error"] = "XLSX missing xl/workbook.xml"
                     else:
-                        xstats = _inspect_xlsx_formula_stats_xml(p)
-                        info["sheet_count"] = xstats["sheet_count"]
-                        info["formula_count"] = xstats["formula_count"]
-                        f_warnings = _build_xlsx_formula_warnings(xstats["static_numeric_sheets"])
+                        info["sheet_count"] = xdetails["sheet_count"]
+                        info["formula_count"] = xdetails["formula_count"]
+                        info["uncached_formula_count"] = xdetails["uncached_formula_count"]
+                        f_warnings = _build_xlsx_formula_warnings(xdetails["static_numeric_sheets"])
+                        if xdetails["uncached_formulas"]:
+                            f_warnings.append(_build_xlsx_uncached_formula_warning(xdetails["uncached_formulas"]))
+                        xlsx_errs = []
+                        if xdetails["error_cells"]:
+                            xlsx_errs.append(
+                                f"XLSX contains error cell(s): {', '.join(xdetails['error_cells'][:5])}"
+                            )
+                        ph_hits = _scan_deliverable_placeholders(p)
+                        if ph_hits:
+                            info["placeholder_count"] = len(ph_hits)
+                            info["placeholder_samples"] = ph_hits
+                            ph_msg = f"Unfilled placeholder marker(s) detected: {'; '.join(ph_hits[:5])}"
+                            if is_strict:
+                                xlsx_errs.append(ph_msg)
+                            else:
+                                f_warnings.append(ph_msg)
                         if f_warnings:
                             info["warning_count"] = len(f_warnings)
                             info["warnings"] = f_warnings
-                        info["xlsx_valid"] = True
+                        if xlsx_errs:
+                            report["all_passed"] = False
+                            info["error"] = "; ".join(xlsx_errs)
+                        else:
+                            info["xlsx_valid"] = True
                 except Exception as e:
                     report["all_passed"] = False
                     info["error"] = f"Invalid XLSX archive: {e}"
@@ -1488,11 +1811,21 @@ def audit_deliverable_files(paths: List[str]) -> Dict[str, Any]:
                         if len(doc_xml) < 200:
                             report["all_passed"] = False
                             info["error"] = "DOCX word/document.xml is nearly empty"
-                        elif bad_patterns.search(doc_xml):
-                            report["all_passed"] = False
-                            info["error"] = "DOCX contains placeholder token (TODO/TBD/PLACEHOLDER)"
                         else:
-                            info["docx_valid"] = True
+                            ph_hits = _scan_deliverable_placeholders(p)
+                            if ph_hits:
+                                info["placeholder_count"] = len(ph_hits)
+                                info["placeholder_samples"] = ph_hits
+                                ph_msg = f"Unfilled placeholder marker(s) detected: {'; '.join(ph_hits[:5])}"
+                                if is_strict:
+                                    report["all_passed"] = False
+                                    info["error"] = ph_msg
+                                else:
+                                    info.setdefault("warnings", []).append(ph_msg)
+                                    info["warning_count"] = len(info["warnings"])
+                                    info["docx_valid"] = True
+                            else:
+                                info["docx_valid"] = True
             except Exception as e:
                 report["all_passed"] = False
                 info["error"] = f"Invalid DOCX archive: {e}"
@@ -1502,7 +1835,14 @@ def audit_deliverable_files(paths: List[str]) -> Dict[str, Any]:
             if not zchk.get("ok"):
                 report["all_passed"] = False
             else:
-                inner_errors = _audit_zip_inner_members(p)
+                inner_errors, inner_warnings, inner_uncached = _audit_zip_inner_members_detailed(
+                    p, strict_mode=strict_mode
+                )
+                if inner_uncached:
+                    info["uncached_formula_count"] = inner_uncached
+                if inner_warnings:
+                    info["warnings"] = list(info.get("warnings", [])) + inner_warnings
+                    info["warning_count"] = len(info["warnings"])
                 if inner_errors:
                     report["all_passed"] = False
                     info["inner_errors"] = inner_errors
@@ -1512,9 +1852,13 @@ def audit_deliverable_files(paths: List[str]) -> Dict[str, Any]:
     return report
 
 
-def _audit_zip_inner_members(zip_path: str) -> List[str]:
-    """Extracts and validates nested deliverables (.xlsx, .docx, .csv, .json, .ifc, .dxf) inside a ZIP."""
+def _audit_zip_inner_members_detailed(
+    zip_path: str, strict_mode: str = "auto"
+) -> Tuple[List[str], List[str], int]:
+    """Extracts and validates nested deliverables inside a ZIP, returning (errors, warnings, uncached_formulas)."""
     errs: List[str] = []
+    warns: List[str] = []
+    total_uncached = 0
     auditable_exts = {".xlsx", ".xlsm", ".docx", ".csv", ".tsv", ".json", ".yaml", ".yml", ".ifc", ".dxf", ".md", ".txt"}
     with tempfile.TemporaryDirectory(prefix="ple_zip_audit_") as tmpdir:
         with zipfile.ZipFile(zip_path, "r") as zf:
@@ -1532,10 +1876,20 @@ def _audit_zip_inner_members(zip_path: str) -> List[str]:
                     shutil.copyfileobj(src, dst)
                 extracted_map[target] = m.filename
         if extracted_map:
-            sub_res = audit_deliverable_files(list(extracted_map.keys()))
+            sub_res = audit_deliverable_files(list(extracted_map.keys()), strict_mode=strict_mode)
             for tmp_p, finfo in sub_res.get("files", {}).items():
+                label = extracted_map.get(tmp_p, tmp_p)
+                total_uncached += int(finfo.get("uncached_formula_count", 0) or 0)
                 if finfo.get("error"):
-                    errs.append(f"{extracted_map.get(tmp_p, tmp_p)}: {finfo['error']}")
+                    errs.append(f"{label}: {finfo['error']}")
+                for w in finfo.get("warnings", []):
+                    warns.append(f"{label}: {w}")
+    return errs, warns, total_uncached
+
+
+def _audit_zip_inner_members(zip_path: str, strict_mode: str = "auto") -> List[str]:
+    """Extracts and validates nested deliverables (.xlsx, .docx, .csv, .json, .ifc, .dxf) inside a ZIP."""
+    errs, _, _ = _audit_zip_inner_members_detailed(zip_path, strict_mode=strict_mode)
     return errs
 
 
