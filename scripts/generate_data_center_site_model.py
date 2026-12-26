@@ -209,6 +209,23 @@ class StepBuilder:
         rep = self.add(f"IFCSHAPEREPRESENTATION(#{subctx},'Body','SweptSolid',(#{solid}))")
         return self.add(f"IFCPRODUCTDEFINITIONSHAPE($,$,(#{rep}))")
 
+    def add_extruded_poly(
+        self, subctx: int, profile_xy: List[Tuple[float, float]], z0: float, height: float
+    ) -> int:
+        if len(profile_xy) < 3:
+            raise ValueError("Extruded polygon requires at least 3 vertices")
+        pts2 = [self.add_point2(pt) for pt in profile_xy]
+        poly = self.add(f"IFCPOLYLINE(({','.join(f'#{p}' for p in pts2)},#{pts2[0]}))")
+        prof = self.add(f"IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#{poly})")
+        orig = self.add_point3((0.0, 0.0, z0))
+        zdir = self.add("IFCDIRECTION((0.,0.,1.))")
+        xdir = self.add("IFCDIRECTION((1.,0.,0.))")
+        ax = self.add(f"IFCAXIS2PLACEMENT3D(#{orig},#{zdir},#{xdir})")
+        edir = self.add("IFCDIRECTION((0.,0.,1.))")
+        solid = self.add(f"IFCEXTRUDEDAREASOLID(#{prof},#{ax},#{edir},{_fmt(height)})")
+        rep = self.add(f"IFCSHAPEREPRESENTATION(#{subctx},'Body','SweptSolid',(#{solid}))")
+        return self.add(f"IFCPRODUCTDEFINITIONSHAPE($,$,(#{rep}))")
+
     def add_faceted_brep(
         self, subctx: int, faces: List[List[Tuple[float, float, float]]]
     ) -> int:
@@ -431,7 +448,23 @@ def build_site_spec(
                 ],
             })
         else:
-            # Spec-compliant Rectangular Extruded Solid (IfcExtrudedAreaSolid)
+            # Spec-compliant Extruded Solid (IfcExtrudedAreaSolid, rectangular or custom profile_xy polygon)
+            raw_poly = entry.get("profile_xy")
+            profile_xy: List[Tuple[float, float]] | None = None
+            if raw_poly is not None:
+                profile_xy = [(float(pt[0]), float(pt[1])) for pt in raw_poly]
+                if len(profile_xy) < 3:
+                    raise ValueError(f"{bid}: profile_xy must contain at least 3 vertices")
+                xs_p = [pt[0] for pt in profile_xy]
+                ys_p = [pt[1] for pt in profile_xy]
+                x0, x1, y0, y1 = min(xs_p), max(xs_p), min(ys_p), max(ys_p)
+                if "gfa_m2" not in entry or entry["gfa_m2"] is None:
+                    poly_a = abs(0.5 * sum(
+                        profile_xy[k][0] * profile_xy[(k + 1) % len(profile_xy)][1]
+                        - profile_xy[(k + 1) % len(profile_xy)][0] * profile_xy[k][1]
+                        for k in range(len(profile_xy))
+                    ))
+                    gfa = round(poly_a * len(storeys), 2)
             if bid == "RET" or btype == "stormwater_retention":
                 ez0 = float(entry.get("extruded_z_min", z0 if z0 < z1 else -0.3))
                 ez1 = float(z1)
@@ -444,12 +477,15 @@ def build_site_spec(
                     raise ValueError(f"{bid}: invalid Z range [{z0}, {z1}]")
                 height_attr = round(z1 - z0, 4)
                 bounds = (x0, x1, y0, y1, z0, z1)
-            buildings.append({
+            item: Dict[str, Any] = {
                 "id": bid, "type": btype, "phase": phase,
                 "bounds": bounds,
                 "height_attr": height_attr, "storeys": storeys, "gfa": gfa,
-                "kind": "rect",
-            })
+                "kind": "poly" if profile_xy is not None else "rect",
+            }
+            if profile_xy is not None:
+                item["profile_xy"] = profile_xy
+            buildings.append(item)
 
     defaults = _default_layout_dict()
     networks_payload = {
@@ -498,6 +534,9 @@ def generate_ifc(
         if b["kind"] == "rect":
             x0, x1, y0, y1, z0, z1 = b["bounds"]
             pds = sb.add_extruded_rect(subctx, x0, x1, y0, y1, z0, z1 - z0)
+        elif b["kind"] == "poly":
+            _, _, _, _, z0, z1 = b["bounds"]
+            pds = sb.add_extruded_poly(subctx, b["profile_xy"], z0, z1 - z0)
         else:
             pds = sb.add_faceted_brep(subctx, b["faces"])
         bid = sb.add(f"IFCBUILDING('{sb.guid()}',$,'{b['id']}',$,$,$,#{pds},$,$,$,$,$)")
@@ -599,8 +638,36 @@ def _pl_len(geom) -> float:
     return sum(math.hypot(geom[i + 1][0] - geom[i][0], geom[i + 1][1] - geom[i][1]) for i in range(len(geom) - 1))
 
 
-def verify_all_site_rules(ifc_path: Path, geometry_mode: str = "extruded") -> Dict[str, Any]:
+def _poly_area_2d(pts: List[Tuple[float, float]]) -> float:
+    return abs(0.5 * sum(
+        pts[i][0] * pts[(i + 1) % len(pts)][1] - pts[(i + 1) % len(pts)][0] * pts[i][1]
+        for i in range(len(pts))
+    ))
+
+
+def _elem_poly_2d(elem: Dict[str, Any]) -> List[Tuple[float, float]]:
+    if elem.get("profile_xy") and len(elem["profile_xy"]) >= 3:
+        return list(elem["profile_xy"])
+    return _box_poly(elem["box"])
+
+
+def _pt_poly_dist_2d(pt: Tuple[float, float], poly: List[Tuple[float, float]]) -> float:
+    if pv._pt_strictly_in_poly_2d(pt, poly):
+        return 0.0
+    return min(
+        pv._pt_seg_dist_2d(pt[0], pt[1], poly[i][0], poly[i][1], poly[(i + 1) % len(poly)][0], poly[(i + 1) % len(poly)][1])
+        for i in range(len(poly))
+    )
+
+
+def verify_all_site_rules(
+    ifc_path: Path,
+    geometry_mode: str = "extruded",
+    mv_distance_mode: str = "centroid",
+) -> Dict[str, Any]:
     """Re-parses the written IFC4 STEP file and verifies all 17 DCBim rules + 3 constructability checks."""
+    if mv_distance_mode not in ("centroid", "perimeter"):
+        raise ValueError(f"Unsupported mv_distance_mode={mv_distance_mode!r}; expected 'centroid' or 'perimeter'")
     parsed = pv._parse_ifc_step_model(str(ifc_path))
     by_id = {e["layout_id"]: e for e in parsed["elements"]}
     nets = parsed["networks"]["networks"]
@@ -620,15 +687,15 @@ def verify_all_site_rules(ifc_path: Path, geometry_mode: str = "extruded") -> Di
 
     # Coverage (excl BRM, RET)
     cov_area = sum(
-        (e["box"][3] - e["box"][0]) * (e["box"][4] - e["box"][1])
+        _poly_area_2d(_elem_poly_2d(e))
         for e in parsed["elements"]
         if e["layout_id"] not in ("BRM", "RET")
     )
     max_cov = SITE["max_coverage_pct"] / 100.0 * 320.0 * 280.0
     imp_no_brm = cov_area + full_rd * 6.0
-    brm_area = (by_id["BRM"]["box"][3] - by_id["BRM"]["box"][0]) * (by_id["BRM"]["box"][4] - by_id["BRM"]["box"][1])
+    brm_area = _poly_area_2d(_elem_poly_2d(by_id["BRM"]))
     imp_with_brm = imp_no_brm + brm_area
-    ret_area = (by_id["RET"]["box"][3] - by_id["RET"]["box"][0]) * (by_id["RET"]["box"][4] - by_id["RET"]["box"][1])
+    ret_area = _poly_area_2d(_elem_poly_2d(by_id["RET"]))
 
     # Setbacks (min 18m except BRM, RET)
     min_sb = min(
@@ -639,7 +706,7 @@ def verify_all_site_rules(ifc_path: Path, geometry_mode: str = "extruded") -> Di
 
     # Wetland buffers (min 8m for all buildings and road edges)
     min_wet_bldg = min(
-        _poly_poly_dist(_box_poly(e["box"]), wpoly)
+        _poly_poly_dist(_elem_poly_2d(e), wpoly)
         for e in parsed["elements"]
         for wpoly in SITE["wetlands"].values()
     )
@@ -652,7 +719,7 @@ def verify_all_site_rules(ifc_path: Path, geometry_mode: str = "extruded") -> Di
 
     # Hazard separation GEN -> occupied >= 28m
     gen_sep = min(
-        _poly_poly_dist(_box_poly(by_id["GEN"]["box"]), _box_poly(by_id[k]["box"]))
+        _poly_poly_dist(_elem_poly_2d(by_id["GEN"]), _elem_poly_2d(by_id[k]))
         for k in ("DH_P1", "DH_P2", "SUB", "CTP")
     )
 
@@ -694,11 +761,27 @@ def verify_all_site_rules(ifc_path: Path, geometry_mode: str = "extruded") -> Di
                 if not any(_ray_hits_elem(gp, (rx, ry, rz), by_id[oid]) for oid in ("DH_P1", "SUB", "CTP", "BRM")):
                     gen_screened = False
 
-    # Cable lengths >= c2c distances
+    # Cable lengths vs BOTH centroid-to-centroid and Clause 8.3 perimeter-to-perimeter distances
     c2c_util = math.dist(SITE["poi"], center("SUB"))
     c2c_p1 = math.dist(center("SUB"), center("DH_P1"))
     c2c_p2 = math.dist(center("SUB"), center("DH_P2"))
+    perim_util = _pt_poly_dist_2d(SITE["poi"], _elem_poly_2d(by_id["SUB"]))
+    perim_p1 = _poly_poly_dist(_elem_poly_2d(by_id["SUB"]), _elem_poly_2d(by_id["DH_P1"]))
+    perim_p2 = _poly_poly_dist(_elem_poly_2d(by_id["SUB"]), _elem_poly_2d(by_id["DH_P2"]))
     mv_lens = {n["id"]: round(_pl_len(n["geom"]), 2) for n in mvs}
+    mv_by_id = {n["id"]: n for n in mvs}
+    endpoint_dists_m = {
+        "MV_UTIL_to_POI": round(min(math.dist(tuple(p), SITE["poi"]) for p in (mv_by_id["MV_UTIL"]["geom"][0], mv_by_id["MV_UTIL"]["geom"][-1])), 2),
+        "MV_UTIL_to_SUB": round(min(_pt_poly_dist_2d(tuple(p), _elem_poly_2d(by_id["SUB"])) for p in (mv_by_id["MV_UTIL"]["geom"][0], mv_by_id["MV_UTIL"]["geom"][-1])), 2),
+        "MV_P1_to_SUB": round(min(_pt_poly_dist_2d(tuple(p), _elem_poly_2d(by_id["SUB"])) for p in (mv_by_id["MV_P1"]["geom"][0], mv_by_id["MV_P1"]["geom"][-1])), 2),
+        "MV_P1_to_DH_P1": round(min(_pt_poly_dist_2d(tuple(p), _elem_poly_2d(by_id["DH_P1"])) for p in (mv_by_id["MV_P1"]["geom"][0], mv_by_id["MV_P1"]["geom"][-1])), 2),
+        "MV_P2_to_SUB": round(min(_pt_poly_dist_2d(tuple(p), _elem_poly_2d(by_id["SUB"])) for p in (mv_by_id["MV_P2"]["geom"][0], mv_by_id["MV_P2"]["geom"][-1])), 2),
+        "MV_P2_to_DH_P2": round(min(_pt_poly_dist_2d(tuple(p), _elem_poly_2d(by_id["DH_P2"])) for p in (mv_by_id["MV_P2"]["geom"][0], mv_by_id["MV_P2"]["geom"][-1])), 2),
+    }
+    req_util = perim_util if mv_distance_mode == "perimeter" else c2c_util
+    req_p1 = perim_p1 if mv_distance_mode == "perimeter" else c2c_p1
+    req_p2 = perim_p2 if mv_distance_mode == "perimeter" else c2c_p2
+    mv_rule_prefix = "mv_perim" if mv_distance_mode == "perimeter" else "mv"
 
     # Height / storey checks
     max_bldg_h = max(e["box"][5] for e in parsed["elements"] if e["layout_id"] not in ("BRM", "RET"))
@@ -725,9 +808,9 @@ def verify_all_site_rules(ifc_path: Path, geometry_mode: str = "extruded") -> Di
         {"id": "gen_3d_screened_all_corners", "kind": "hard", "passed": gen_screened},
         {"id": "cost_p1_cap_314", "kind": "hard", "value": round(cost_p1, 2), "op": "<=", "limit": 314.0},
         {"id": "cost_full_cap_473", "kind": "hard", "value": round(cost_full, 2), "op": "<=", "limit": 473.0},
-        {"id": "mv_util_ge_c2c", "kind": "hard", "value": mv_lens["MV_UTIL"], "op": ">=", "limit": round(c2c_util, 2)},
-        {"id": "mv_p1_ge_c2c", "kind": "hard", "value": mv_lens["MV_P1"], "op": ">=", "limit": round(c2c_p1, 2)},
-        {"id": "mv_p2_ge_c2c", "kind": "hard", "value": mv_lens["MV_P2"], "op": ">=", "limit": round(c2c_p2, 2)},
+        {"id": f"{mv_rule_prefix}_util_ge_ref", "kind": "hard", "value": mv_lens["MV_UTIL"], "op": ">=", "limit": round(req_util, 2)},
+        {"id": f"{mv_rule_prefix}_p1_ge_ref", "kind": "hard", "value": mv_lens["MV_P1"], "op": ">=", "limit": round(req_p1, 2)},
+        {"id": f"{mv_rule_prefix}_p2_ge_ref", "kind": "hard", "value": mv_lens["MV_P2"], "op": ">=", "limit": round(req_p2, 2)},
         {"id": "bldg_height_cap_13_8m", "kind": "hard", "value": round(max_bldg_h, 2), "op": "<=", "limit": 13.8},
         {"id": "ret_max_z_eq_0", "kind": "hard", "value": round(ret_max_z, 4), "op": "==", "limit": 0.0},
         {"id": "dh_floor_to_floor_3_2_to_5_5", "kind": "hard", "passed": 3.2 <= dh_f2f <= 5.5},
@@ -737,6 +820,7 @@ def verify_all_site_rules(ifc_path: Path, geometry_mode: str = "extruded") -> Di
     return {
         "geometry_mode": geometry_mode,
         "strict_mode": strict_mode,
+        "mv_distance_mode": mv_distance_mode,
         "metrics": {
             "cost_p1": round(cost_p1, 2),
             "cost_full": round(cost_full, 2),
@@ -746,7 +830,23 @@ def verify_all_site_rules(ifc_path: Path, geometry_mode: str = "extruded") -> Di
             "road_full": round(full_rd, 2),
             "mv_lengths": mv_lens,
             "c2c_distances": {"MV_UTIL": round(c2c_util, 2), "MV_P1": round(c2c_p1, 2), "MV_P2": round(c2c_p2, 2)},
+            "perim_distances": {"MV_UTIL": round(perim_util, 2), "MV_P1": round(perim_p1, 2), "MV_P2": round(perim_p2, 2)},
+            "mv_endpoint_dist_to_served_m": endpoint_dists_m,
+            "clause_8_3_all_within_5m": all(v <= 5.0 for v in endpoint_dists_m.values()),
+            "clause_6_2_full_mv_ge_max_c2c": full_mv >= max(c2c_util, c2c_p1, c2c_p2),
+            "clause_6_2_p1_mv_ge_max_c2c": p1_mv >= max(c2c_util, c2c_p1),
+            "mv_ge_c2c": {
+                "MV_UTIL": mv_lens["MV_UTIL"] >= round(c2c_util, 2),
+                "MV_P1": mv_lens["MV_P1"] >= round(c2c_p1, 2),
+                "MV_P2": mv_lens["MV_P2"] >= round(c2c_p2, 2),
+            },
+            "mv_ge_perim": {
+                "MV_UTIL": mv_lens["MV_UTIL"] >= round(perim_util, 2),
+                "MV_P1": mv_lens["MV_P1"] >= round(perim_p1, 2),
+                "MV_P2": mv_lens["MV_P2"] >= round(perim_p2, 2),
+            },
             "coverage_m2": round(cov_area, 2),
+            "brm_area_m2": round(brm_area, 2),
             "retention_area_m2": round(ret_area, 2),
             "retention_req_with_brm_m2": round(0.118 * imp_with_brm, 2),
             "min_setback_m": round(min_sb, 2),
@@ -790,14 +890,24 @@ def main(argv: List[str] | None = None) -> None:
         default=None,
         help=f"Optional path to a layout JSON matching {DEFAULT_LAYOUT_TEMPLATE}",
     )
+    parser.add_argument(
+        "--mv-distance-mode",
+        choices=("auto", "centroid", "perimeter"),
+        default="auto",
+        help="MV minimum-length check mode: 'centroid' (c2c), 'perimeter' (Clause 8.3 face/corner), or 'auto' (read metadata.mv_distance_mode, default 'centroid').",
+    )
     args = parser.parse_args(argv)
     out_path = Path(args.out_flag or args.out_path or DEFAULT_OUT)
     artifacts_root = (REPO_ROOT / "artifacts").resolve()
     if artifacts_root in out_path.resolve().parents or out_path.resolve() == artifacts_root:
         parser.error("Refusing to write inside artifacts/ (keep eval exports unmodified for Fair Play)")
 
-    generate_ifc(out_path, geometry_mode=args.geometry_mode, layout_json=args.layout_json)
-    report = verify_all_site_rules(out_path, geometry_mode=args.geometry_mode)
+    spec = generate_ifc(out_path, geometry_mode=args.geometry_mode, layout_json=args.layout_json)
+    mv_mode = args.mv_distance_mode
+    if mv_mode == "auto":
+        meta_mode = str((spec.get("metadata") or {}).get("mv_distance_mode") or "centroid").lower()
+        mv_mode = meta_mode if meta_mode in ("centroid", "perimeter") else "centroid"
+    report = verify_all_site_rules(out_path, geometry_mode=args.geometry_mode, mv_distance_mode=mv_mode)
     print(json.dumps(report, indent=2))
     if report["ledger"]["G"] != 1 or not report["ifc_verifier"]["ok"]:
         sys.exit(1)

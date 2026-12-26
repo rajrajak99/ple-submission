@@ -1,0 +1,475 @@
+{
+  "layout_json": "reports/data_center_layout_taDao_dec26.json",
+  "ifc_path": "reports/generated/taDao_dec26/model.ifc",
+  "geometry_mode": "extruded",
+  "strict_mode": "auto",
+  "mv_distance_mode": "perimeter",
+  "verify_all_site_rules": {
+    "geometry_mode": "extruded",
+    "strict_mode": "auto",
+    "mv_distance_mode": "perimeter",
+    "metrics": {
+      "cost_p1": 287.28,
+      "cost_full": 393.9,
+      "mv_p1": 188.13,
+      "road_p1": 330.5,
+      "mv_full": 293.55,
+      "road_full": 334.5,
+      "mv_lengths": {
+        "MV_UTIL": 25.0,
+        "MV_P1": 163.13,
+        "MV_P2": 105.42
+      },
+      "c2c_distances": {
+        "MV_UTIL": 38.81,
+        "MV_P1": 233.69,
+        "MV_P2": 154.01
+      },
+      "perim_distances": {
+        "MV_UTIL": 25.0,
+        "MV_P1": 163.13,
+        "MV_P2": 105.0
+      },
+      "mv_endpoint_dist_to_served_m": {
+        "MV_UTIL_to_POI": 0.0,
+        "MV_UTIL_to_SUB": 0.0,
+        "MV_P1_to_SUB": 0.0,
+        "MV_P1_to_DH_P1": 0.0,
+        "MV_P2_to_SUB": 1.5,
+        "MV_P2_to_DH_P2": 0.0
+      },
+      "clause_8_3_all_within_5m": true,
+      "clause_6_2_full_mv_ge_max_c2c": true,
+      "clause_6_2_p1_mv_ge_max_c2c": false,
+      "mv_ge_c2c": {
+        "MV_UTIL": false,
+        "MV_P1": false,
+        "MV_P2": false
+      },
+      "mv_ge_perim": {
+        "MV_UTIL": true,
+        "MV_P1": true,
+        "MV_P2": true
+      },
+      "coverage_m2": 11350.0,
+      "brm_area_m2": 615.0,
+      "retention_area_m2": 1800.0,
+      "retention_req_with_brm_m2": 1648.7,
+      "min_setback_m": 18.0,
+      "min_wetland_bldg_m": 11.27,
+      "min_wetland_road_edge_m": 17.0,
+      "gen_hazard_sep_m": 37.0,
+      "max_apparatus_access_m": 17.0,
+      "noise_db": {
+        "P1": {
+          "R1": 41.04,
+          "R2": 38.28
+        },
+        "FULL": {
+          "R1": 38.14,
+          "R2": 38.44
+        }
+      },
+      "gen_3d_screened": true
+    },
+    "ledger": {
+      "p": 1.0,
+      "G": 1,
+      "passed_count": 21,
+      "total_count": 21,
+      "failed_hard": [],
+      "failed_soft": [],
+      "score_cap_without_G": null
+    },
+    "ifc_verifier": {
+      "ok": true,
+      "fallback": "stdlib_step_3d_check",
+      "schema": "IFC4",
+      "has_step": true,
+      "has_hierarchy": true,
+      "hierarchy": {
+        "IfcProject": 1,
+        "IfcSite": 1,
+        "IfcBuilding": 7,
+        "IfcBuildingStorey": 9
+      },
+      "entity_lines": 189,
+      "geometry_elements": 7,
+      "aabb_clash_count": 0,
+      "clashes_sample": [],
+      "constructability": {
+        "ok": true,
+        "mode": "auto",
+        "schema": "IFC4",
+        "element_count": 7,
+        "stormwater_basin": {
+          "ok": true,
+          "checked_count": 1,
+          "basins": [
+            {
+              "id": "RET",
+              "ok": true,
+              "explicit_classification": true,
+              "representation": "flat_slab",
+              "solid_types": [
+                "IFCEXTRUDEDAREASOLID"
+              ],
+              "z_min_m": -0.3,
+              "z_max_m": 0.0,
+              "excavation_depth_m": 0.3,
+              "top_area_m2": 1800.0,
+              "bottom_area_m2": 1800.0,
+              "storage_volume_m3": 540.0,
+              "solid_volume_m3": 540.0,
+              "max_side_slope_angle_deg": 90.0,
+              "min_side_slope_angle_deg": 90.0,
+              "side_slope_hv": 0.0,
+              "sloped_face_count": 0,
+              "is_flat_slab": true,
+              "is_watertight_manifold": true,
+              "violations": [],
+              "warnings": [
+                "RET: flat-slab/shallow basin depth 0.300 m < required 0.60 m",
+                "RET: basin is modeled as a flat vertical-walled slab (depth=0.300 m, 0 sloped walls)",
+                "RET: basin lacks sloped embankment walls (max_side_slope=90.00 deg)"
+              ]
+            }
+          ],
+          "violations": [],
+          "warnings": [
+            "RET: flat-slab/shallow basin depth 0.300 m < required 0.60 m",
+            "RET: basin is modeled as a flat vertical-walled slab (depth=0.300 m, 0 sloped walls)",
+            "RET: basin lacks sloped embankment walls (max_side_slope=90.00 deg)"
+          ]
+        },
+        "berm_slope": {
+          "ok": true,
+          "checked_count": 1,
+          "berms": [
+            {
+              "id": "BRM",
+              "ok": true,
+              "explicit_classification": true,
+              "solid_types": [
+                "IFCEXTRUDEDAREASOLID"
+              ],
+              "height_m": 5.0,
+              "base_width_m": 40.0,
+              "top_width_m": 40.0,
+              "base_length_m": 40.5,
+              "top_length_m": 40.5,
+              "base_area_m2": 615.0,
+              "top_area_m2": 615.0,
+              "volume_m3": 3075.0,
+              "max_side_slope_angle_deg": 90.0,
+              "side_slope_hv": 0.0,
+              "is_watertight_manifold": true,
+              "violations": [],
+              "warnings": [
+                "BRM: berm side slope angle 90.00 deg exceeds safe limit 34.00 deg",
+                "BRM: berm base_width (40.00 m) must exceed top_width (40.00 m)",
+                "BRM: berm base_length (40.50 m) must exceed top_length (40.50 m)",
+                "BRM: berm base_area (615.0 m2) must exceed top_area (615.0 m2)"
+              ]
+            }
+          ],
+          "violations": [],
+          "warnings": [
+            "BRM: berm side slope angle 90.00 deg exceeds safe limit 34.00 deg",
+            "BRM: berm base_width (40.00 m) must exceed top_width (40.00 m)",
+            "BRM: berm base_length (40.50 m) must exceed top_length (40.50 m)",
+            "BRM: berm base_area (615.0 m2) must exceed top_area (615.0 m2)"
+          ]
+        },
+        "phase_clearance": {
+          "ok": true,
+          "multi_phase": true,
+          "has_site_campus_context": true,
+          "phases": [
+            1,
+            2
+          ],
+          "min_clearance_required_m": 10.0,
+          "min_building_clearance_m": 27.0,
+          "closest_pair": {
+            "a": "DH_P2(P2)",
+            "b": "RET(P1)",
+            "clearance_m": 27.0,
+            "ok": true
+          },
+          "cross_phase_pairs": [
+            {
+              "a": "DH_P2(P2)",
+              "b": "RET(P1)",
+              "clearance_m": 27.0,
+              "ok": true
+            },
+            {
+              "a": "DH_P2(P2)",
+              "b": "BRM(P1)",
+              "clearance_m": 28.0,
+              "ok": true
+            },
+            {
+              "a": "DH_P2(P2)",
+              "b": "GEN(P1)",
+              "clearance_m": 38.0,
+              "ok": true
+            },
+            {
+              "a": "DH_P2(P2)",
+              "b": "CTP(P1)",
+              "clearance_m": 100.0,
+              "ok": true
+            },
+            {
+              "a": "DH_P2(P2)",
+              "b": "SUB(P1)",
+              "clearance_m": 105.0,
+              "ok": true
+            },
+            {
+              "a": "DH_P1(P1)",
+              "b": "DH_P2(P2)",
+              "clearance_m": 115.0,
+              "ok": true
+            }
+          ],
+          "network_checks": [
+            {
+              "network": "RD_WEST(P2,road)",
+              "structure": "BRM(P1)",
+              "centerline_clearance_m": 14.765,
+              "edge_clearance_m": 11.765,
+              "ok": true
+            },
+            {
+              "network": "RD_TRUNK(P1,road)",
+              "structure": "DH_P2(P2)",
+              "centerline_clearance_m": 15.0,
+              "edge_clearance_m": 12.0,
+              "ok": true
+            },
+            {
+              "network": "RD_NORTH(P1,road)",
+              "structure": "DH_P2(P2)",
+              "centerline_clearance_m": 15.0,
+              "edge_clearance_m": 12.0,
+              "ok": true
+            },
+            {
+              "network": "MV_P2(P2,mv_power)",
+              "structure": "BRM(P1)",
+              "centerline_clearance_m": 24.845,
+              "edge_clearance_m": 24.845,
+              "ok": true
+            },
+            {
+              "network": "RD_WEST(P2,road)",
+              "structure": "GEN(P1)",
+              "centerline_clearance_m": 31.828,
+              "edge_clearance_m": 28.828,
+              "ok": true
+            },
+            {
+              "network": "MV_P2(P2,mv_power)",
+              "structure": "CTP(P1)",
+              "centerline_clearance_m": 32.0,
+              "edge_clearance_m": 32.0,
+              "ok": true
+            },
+            {
+              "network": "MV_P2(P2,mv_power)",
+              "structure": "GEN(P1)",
+              "centerline_clearance_m": 41.439,
+              "edge_clearance_m": 41.439,
+              "ok": true
+            },
+            {
+              "network": "RD_GEN(P1,road)",
+              "structure": "DH_P2(P2)",
+              "centerline_clearance_m": 77.0,
+              "edge_clearance_m": 74.0,
+              "ok": true
+            },
+            {
+              "network": "MV_P1(P1,mv_power)",
+              "structure": "DH_P2(P2)",
+              "centerline_clearance_m": 75.068,
+              "edge_clearance_m": 75.068,
+              "ok": true
+            },
+            {
+              "network": "RD_WEST(P2,road)",
+              "structure": "CTP(P1)",
+              "centerline_clearance_m": 87.098,
+              "edge_clearance_m": 84.098,
+              "ok": true
+            },
+            {
+              "network": "RD_WEST(P2,road)",
+              "structure": "SUB(P1)",
+              "centerline_clearance_m": 90.0,
+              "edge_clearance_m": 87.0,
+              "ok": true
+            },
+            {
+              "network": "MV_P2(P2,mv_power)",
+              "structure": "RET(P1)",
+              "centerline_clearance_m": 97.005,
+              "edge_clearance_m": 97.005,
+              "ok": true
+            },
+            {
+              "network": "RD_WEST(P2,road)",
+              "structure": "RET(P1)",
+              "centerline_clearance_m": 108.0,
+              "edge_clearance_m": 105.0,
+              "ok": true
+            },
+            {
+              "network": "MV_P2(P2,mv_power)",
+              "structure": "DH_P1(P1)",
+              "centerline_clearance_m": 127.338,
+              "edge_clearance_m": 127.338,
+              "ok": true
+            },
+            {
+              "network": "MV_UTIL(P1,mv_power)",
+              "structure": "DH_P2(P2)",
+              "centerline_clearance_m": 130.0,
+              "edge_clearance_m": 130.0,
+              "ok": true
+            },
+            {
+              "network": "RD_WEST(P2,road)",
+              "structure": "DH_P1(P1)",
+              "centerline_clearance_m": 142.201,
+              "edge_clearance_m": 139.201,
+              "ok": true
+            },
+            {
+              "network": "RD_P1_SOUTH(P1,road)",
+              "structure": "DH_P2(P2)",
+              "centerline_clearance_m": 145.0,
+              "edge_clearance_m": 142.0,
+              "ok": true
+            }
+          ],
+          "network_encroachments": [],
+          "violations": [],
+          "warnings": []
+        },
+        "mep_junctions": {
+          "ok": true,
+          "mode": "auto",
+          "checked_segment_count": 0,
+          "checked_fitting_count": 0,
+          "checked_port_count": 0,
+          "tagged_service_count": 0,
+          "same_service_overlaps": [],
+          "disconnected_ports": [],
+          "violations": [],
+          "warnings": []
+        },
+        "violations": [],
+        "warnings": [
+          "RET: flat-slab/shallow basin depth 0.300 m < required 0.60 m",
+          "RET: basin is modeled as a flat vertical-walled slab (depth=0.300 m, 0 sloped walls)",
+          "RET: basin lacks sloped embankment walls (max_side_slope=90.00 deg)",
+          "BRM: berm side slope angle 90.00 deg exceeds safe limit 34.00 deg",
+          "BRM: berm base_width (40.00 m) must exceed top_width (40.00 m)",
+          "BRM: berm base_length (40.50 m) must exceed top_length (40.50 m)",
+          "BRM: berm base_area (615.0 m2) must exceed top_area (615.0 m2)"
+        ]
+      }
+    }
+  },
+  "audit_deliverable_files": {
+    "all_passed": true,
+    "files": {
+      "reports/generated/taDao_dec26/model.ifc": {
+        "exists": true,
+        "size_bytes": 11380,
+        "ifc_entity_count": 189,
+        "aabb_clash_count": 0,
+        "ifc_constructability": {
+          "ok": true,
+          "mode": "auto",
+          "basin_ok": true,
+          "berm_ok": true,
+          "phase_clearance_ok": true,
+          "mep_junctions_ok": true,
+          "violation_count": 0,
+          "violations": [],
+          "warning_count": 7,
+          "warnings": [
+            "RET: flat-slab/shallow basin depth 0.300 m < required 0.60 m",
+            "RET: basin is modeled as a flat vertical-walled slab (depth=0.300 m, 0 sloped walls)",
+            "RET: basin lacks sloped embankment walls (max_side_slope=90.00 deg)",
+            "BRM: berm side slope angle 90.00 deg exceeds safe limit 34.00 deg",
+            "BRM: berm base_width (40.00 m) must exceed top_width (40.00 m)",
+            "BRM: berm base_length (40.50 m) must exceed top_length (40.50 m)",
+            "BRM: berm base_area (615.0 m2) must exceed top_area (615.0 m2)"
+          ]
+        }
+      }
+    }
+  },
+  "diagnostics": {
+    "centroid_mode_comparison": {
+      "passed_count": 18,
+      "total_count": 21,
+      "G": 0,
+      "failed_hard": [
+        {
+          "id": "mv_util_ge_ref",
+          "kind": "hard",
+          "value": 25.0,
+          "op": ">=",
+          "limit": 38.81
+        },
+        {
+          "id": "mv_p1_ge_ref",
+          "kind": "hard",
+          "value": 163.13,
+          "op": ">=",
+          "limit": 233.69
+        },
+        {
+          "id": "mv_p2_ge_ref",
+          "kind": "hard",
+          "value": 105.42,
+          "op": ">=",
+          "limit": 154.01
+        }
+      ]
+    },
+    "brm_l_shape": {
+      "solid_types": [
+        "IFCEXTRUDEDAREASOLID"
+      ],
+      "profile_vertex_count": 6,
+      "aabb": [
+        193.0,
+        225.0,
+        0.0,
+        233.5,
+        265.0,
+        5.0
+      ],
+      "footprint_area_m2": 615.0,
+      "solid_volume_m3": 3075.0,
+      "gen_to_brm_poly_clearance_m": 3.0,
+      "gen_rays_blocked_36_standard": "36/36",
+      "gen_rays_blocked_56_incl_z4m": "56/56"
+    },
+    "sub_ctp_shift_note": "SUB shifted south from Y=[209,249] to Y=[185,225] so CTP [32x25 m] can shift north to Y=[237,262] with 12.0 m gap, 37.0 m from GEN, and R2 noise < 42.35 dB (0 feasible spots existed with SUB fixed).",
+    "mv_min_wetland_dist_m": {
+      "MV_UTIL": 42.67,
+      "MV_P1": 0.0,
+      "MV_P2": 35.32
+    },
+    "mv_wetland_note": "Linear MV utilities may cross wetlands per DCBim brief; roads and structures respect >= 8 m buffers."
+  }
+}

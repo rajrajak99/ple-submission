@@ -1368,14 +1368,8 @@ def audit_deliverable_files(paths: List[str]) -> Dict[str, Any]:
                             geom_errors.append(f"{e.get('layout_id') or e.get('name')}: zero-volume/invalid solid")
                     clashes = []
                     for i in range(len(boxed_elems)):
-                        b1 = boxed_elems[i]["box"]
                         for j in range(i + 1, len(boxed_elems)):
-                            b2 = boxed_elems[j]["box"]
-                            if (
-                                b1[0] < b2[3] and b1[3] > b2[0]
-                                and b1[1] < b2[4] and b1[4] > b2[1]
-                                and b1[2] < b2[5] and b1[5] > b2[2]
-                            ):
+                            if _solids_clash_3d(boxed_elems[i], boxed_elems[j]):
                                 a_name = boxed_elems[i].get("layout_id") or boxed_elems[i].get("name")
                                 b_name = boxed_elems[j].get("layout_id") or boxed_elems[j].get("name")
                                 clashes.append(f"{a_name} <-> {b_name}")
@@ -2174,6 +2168,16 @@ def _parse_ifc_step_model(ifc_path: str) -> Dict[str, Any]:
         phase = int(dcd["Phase"]) if "Phase" in dcd and dcd["Phase"] is not None else None
         signed_vol = _signed_mesh_volume(all_faces) if all_faces else 0.0
 
+        profile_xy: Optional[List[Tuple[float, float]]] = None
+        if solid_types == ["IFCEXTRUDEDAREASOLID"] and box is not None:
+            zmin = box[2]
+            bot_faces = [
+                f["pts"] for f in face_info
+                if abs(f["normal"][2]) > 0.99 and all(abs(p[2] - zmin) < 1e-4 for p in f["pts"])
+            ]
+            if len(bot_faces) == 1 and len(bot_faces[0]) >= 3:
+                profile_xy = [(p[0], p[1]) for p in bot_faces[0]]
+
         elements.append({
             "id": eid,
             "type": etype,
@@ -2183,6 +2187,7 @@ def _parse_ifc_step_model(ifc_path: str) -> Dict[str, Any]:
             "phase": phase,
             "solid_types": sorted(set(solid_types)),
             "box": box,
+            "profile_xy": profile_xy,
             "faces": face_info,
             "signed_volume_m3": round(signed_vol, 4),
             "volume_m3": round(abs(signed_vol), 4),
@@ -3069,6 +3074,77 @@ def verify_ifc_constructability(
     }
 
 
+def _segs_properly_cross_2d(
+    a1: Tuple[float, float],
+    a2: Tuple[float, float],
+    b1: Tuple[float, float],
+    b2: Tuple[float, float],
+    eps: float = 1e-7,
+) -> bool:
+    def orient(p: Tuple[float, float], q: Tuple[float, float], r: Tuple[float, float]) -> float:
+        return (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
+
+    o1, o2 = orient(a1, a2, b1), orient(a1, a2, b2)
+    o3, o4 = orient(b1, b2, a1), orient(b1, b2, a2)
+    return (o1 * o2 < -eps) and (o3 * o4 < -eps)
+
+
+def _pt_strictly_in_poly_2d(pt: Tuple[float, float], poly: List[Tuple[float, float]], eps: float = 1e-6) -> bool:
+    x, y = pt
+    n = len(poly)
+    for i in range(n):
+        x1, y1 = poly[i]
+        x2, y2 = poly[(i + 1) % n]
+        if _pt_seg_dist_2d(x, y, x1, y1, x2, y2) <= eps:
+            return False
+    inside = False
+    for i in range(n):
+        x1, y1 = poly[i]
+        x2, y2 = poly[(i + 1) % n]
+        if (y1 > y) != (y2 > y):
+            x_int = x1 + (y - y1) * (x2 - x1) / (y2 - y1)
+            if x < x_int:
+                inside = not inside
+    return inside
+
+
+def _polys_overlap_2d(p1: List[Tuple[float, float]], p2: List[Tuple[float, float]]) -> bool:
+    """Returns True if two simple 2D polygons have positive-area intersection (touching edges/corners allowed)."""
+    n1, n2 = len(p1), len(p2)
+    for i in range(n1):
+        a1, a2 = p1[i], p1[(i + 1) % n1]
+        for j in range(n2):
+            b1, b2 = p2[j], p2[(j + 1) % n2]
+            if _segs_properly_cross_2d(a1, a2, b1, b2):
+                return True
+    if any(_pt_strictly_in_poly_2d(v, p2) for v in p1):
+        return True
+    if any(_pt_strictly_in_poly_2d(v, p1) for v in p2):
+        return True
+    # Check edge midpoints for coincident identical polygons
+    cx1, cy1 = sum(v[0] for v in p1) / n1, sum(v[1] for v in p1) / n1
+    if _pt_strictly_in_poly_2d((cx1, cy1), p2):
+        return True
+    return False
+
+
+def _solids_clash_3d(e1: Dict[str, Any], e2: Dict[str, Any], clearance_tol: float = 0.0) -> bool:
+    """Checks 3D overlap between two IFC elements, refining non-convex vertical extrusions via exact 2D polygon test."""
+    b1, b2 = e1.get("box"), e2.get("box")
+    if b1 is None or b2 is None:
+        return False
+    if not (
+        b1[0] - clearance_tol < b2[3] and b1[3] + clearance_tol > b2[0]
+        and b1[1] - clearance_tol < b2[4] and b1[4] + clearance_tol > b2[1]
+        and b1[2] - clearance_tol < b2[5] and b1[5] + clearance_tol > b2[2]
+    ):
+        return False
+    p1, p2 = e1.get("profile_xy"), e2.get("profile_xy")
+    if clearance_tol == 0.0 and p1 and p2 and (len(p1) > 4 or len(p2) > 4):
+        return _polys_overlap_2d(p1, p2)
+    return True
+
+
 def verify_ifc_file_geometry(
     ifc_path: str,
     clearance_tol: float = 0.0,
@@ -3161,14 +3237,8 @@ def verify_ifc_file_geometry(
         boxes = [e for e in parsed["elements"] if e.get("box") is not None]
         clashes = []
         for i in range(len(boxes)):
-            b1 = boxes[i]["box"]
             for j in range(i + 1, len(boxes)):
-                b2 = boxes[j]["box"]
-                if (
-                    b1[0] - clearance_tol < b2[3] and b1[3] + clearance_tol > b2[0]
-                    and b1[1] - clearance_tol < b2[4] and b1[4] + clearance_tol > b2[1]
-                    and b1[2] - clearance_tol < b2[5] and b1[5] + clearance_tol > b2[2]
-                ):
+                if _solids_clash_3d(boxes[i], boxes[j], clearance_tol=clearance_tol):
                     clashes.append({
                         "a": f"{boxes[i]['type']}#{boxes[i]['id']}({boxes[i]['name']})",
                         "b": f"{boxes[j]['type']}#{boxes[j]['id']}({boxes[j]['name']})",
